@@ -1,9 +1,9 @@
 // 3D mechanical box-handling system:
-// - Under-table vertical box store (8 stacked empty 3x3 boxes) + push-up cylinder (CYL-3)
+// - Under-table vertical box store (8 stacked empty 5x5 boxes) + push-up cylinder (CYL-3)
 // - Back tabletop telescopic pneumatic pusher & clamp cylinder (CYL-1) with ] jaw
-// - Side-mounted 90°-rotated straight barrier pneumatic cylinder (CYL-2) mounted directly on the table
+// - Under-table vertical Z-stroke pop-up barrier cylinder (CYL-2) mounted directly underneath the table
 import * as THREE from 'three';
-import { TABLE, BOX, BOX_STORE, BOX_CLAMP } from './config.js';
+import { TABLE, BOX, boxSpec, BOX_STORE, BOX_CLAMP } from './config.js';
 import { P } from './robot.js';
 export { computeBoxSwapState, conveyorSlotX, isConveyorFull, stepConveyorBoxes } from './box-handling-logic.js';
 
@@ -29,13 +29,13 @@ const MAT = {
  * Build a machined U-shaped ] clamping/pusher jaw for CYL-1.
  * Local origin is at the inner contact face center (x = 0, y = jaw mid-height, z = 0).
  */
-function makeUJaw(dir, info) {
+function makeUJaw(dir, info, boxSize = BOX.size) {
   const g = new THREE.Group();
-  const innerW = BOX.size + 2; // 134 mm inner gap for 132 mm box
+  const innerW = boxSize + 2; // 2 mm clearance around active box size
   const t = BOX_CLAMP.jawThick;
   const h = BOX_CLAMP.jawHeight;
   const arm = BOX_CLAMP.jawArmLen;
-  const outerW = innerW + 2 * t; // 154 mm total width
+  const outerW = innerW + 2 * t;
 
   const zSign = -dir;
 
@@ -62,11 +62,14 @@ function makeUJaw(dir, info) {
 export class BoxHandlingSystem {
   constructor(makeBoxGroup) {
     this.group = new THREE.Group();
+    this._makeBoxGroup = makeBoxGroup;
+    this._grid = BOX.grid;
+    this._barrierY = BOX_CLAMP.barrierY;
     this._liveState = { phase: 'clamped', stock: BOX_STORE.capacity, clamped: true };
 
     this._buildMagazine(makeBoxGroup);
     this._buildBackPusher();
-    this._buildBarrierCylinder();
+    this._buildBarrierCylinder(BOX.grid);
   }
 
   _buildMagazine(makeBoxGroup) {
@@ -78,7 +81,7 @@ export class BoxHandlingSystem {
 
     const magInfo = {
       title: 'Under-Table Empty Box Store',
-      text: `Vertical gravity-guided magazine under the central table aperture holding up to ${BOX_STORE.capacity} spare empty 3×3 boxes.`,
+      text: `Vertical gravity-guided magazine under the central table aperture holding up to ${BOX_STORE.capacity} spare empty 5×5 boxes (20×20 cm).`,
       live: () => `Stock: ${this._liveState.stock} / ${BOX_STORE.capacity} empty boxes · Phase: ${this._liveState.phase}`,
     };
 
@@ -88,6 +91,7 @@ export class BoxHandlingSystem {
     mg.add(base);
 
     const postOff = ap / 2 + 12;
+    this.magazineGuides = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(20, frameH, 20), MAT.alu);
       post.position.set(sx * postOff, botH + frameH / 2, sz * postOff);
@@ -96,7 +100,10 @@ export class BoxHandlingSystem {
 
       const guide = new THREE.Mesh(new THREE.BoxGeometry(10, 290, 10), MAT.yellow);
       guide.position.set(sx * (ap / 2 + 2), topH - 145, sz * (ap / 2 + 2));
+      guide.userData.sx = sx;
+      guide.userData.sz = sz;
       tag(guide, magInfo);
+      this.magazineGuides.push(guide);
       mg.add(guide);
     }
 
@@ -122,7 +129,7 @@ export class BoxHandlingSystem {
 
     const liftInfo = {
       title: 'Push-Up Lift Cylinder (CYL-3)',
-      text: 'Vertical pneumatic elevator cylinder underneath the box store. Pushes the stack upward to feed the next empty 3×3 box flush onto the tabletop.',
+      text: 'Vertical pneumatic elevator cylinder underneath the box store. Pushes the stack upward to feed the next empty 5×5 box flush onto the tabletop.',
       live: () => `Phase: ${this._liveState.phase} · Stock: ${this._liveState.stock}/${BOX_STORE.capacity}`,
     };
     const bodyH = BOX_STORE.lifterBodyH;
@@ -160,24 +167,31 @@ export class BoxHandlingSystem {
     }
 
     this.elevatorPlate = new THREE.Group();
-    const plateMesh = new THREE.Mesh(new THREE.BoxGeometry(BOX.size + 4, 10, BOX.size + 4), MAT.darkSteel);
-    plateMesh.position.y = -5;
-    tag(plateMesh, liftInfo);
-    this.elevatorPlate.add(plateMesh);
+    this.elevatorPlateMesh = new THREE.Mesh(new THREE.BoxGeometry(BOX.size + 4, 10, BOX.size + 4), MAT.darkSteel);
+    this.elevatorPlateMesh.position.y = -5;
+    tag(this.elevatorPlateMesh, liftInfo);
+    this.elevatorPlate.add(this.elevatorPlateMesh);
     mg.add(this.elevatorPlate);
 
     this.stackBoxes = [];
+    this._rebuildStackBoxes(BOX.grid);
+
+    this.group.add(mg);
+  }
+
+  _rebuildStackBoxes(grid) {
+    const spec = boxSpec(grid);
+    for (const b of this.stackBoxes) this.elevatorPlate.remove(b);
+    this.stackBoxes = [];
     for (let i = 0; i < BOX_STORE.capacity; i++) {
-      const b = makeBoxGroup({
+      const b = this._makeBoxGroup({
         title: `Spare Empty Box #${i + 1}`,
-        text: 'Empty 3×3 chocolate box staged in the under-table store, waiting to be pushed up to the tabletop.',
-      });
+        text: `Empty ${spec.grid}×${spec.grid} chocolate box (${spec.size / 10}×${spec.size / 10} cm) staged in the under-table store, waiting to be pushed up to the tabletop.`,
+      }, spec.grid);
       b.position.set(0, i * BOX_STORE.stackPitch, 0);
       this.stackBoxes.push(b);
       this.elevatorPlate.add(b);
     }
-
-    this.group.add(mg);
   }
 
   _buildBackPusher() {
@@ -229,83 +243,131 @@ export class BoxHandlingSystem {
     tag(this.backRod, info);
     bg.add(this.backStage2, this.backRod);
 
-    this.backJaw = makeUJaw(-1, info);
+    this.backGroup = bg;
+    this._backInfo = info;
+    this.backJaw = makeUJaw(-1, info, BOX.size);
     bg.add(this.backJaw);
 
     this.group.add(bg);
   }
 
-  _buildBarrierCylinder() {
+  _buildBarrierCylinder(grid = BOX.grid) {
+    if (this.barrierGroup) this.group.remove(this.barrierGroup);
+    const spec = boxSpec(grid);
     const fg = new THREE.Group();
-    const x0 = BOX_CLAMP.barrierBodyStartX; // +100
-    const x1 = BOX_CLAMP.barrierBodyEndX;   // +305
-    const bodyLen = x1 - x0;                // 205 mm
-    const by = BOX_CLAMP.barrierY;          // -74
-    const hMid = BOX_CLAMP.frontRaiseH;     // 13
+    this.barrierGroup = fg;
+    const by = spec.barrierY;
+    this._barrierY = by;
+    const barW = spec.barrierWidth;
+    const barH = BOX_CLAMP.barrierHeight;
+    const barT = BOX_CLAMP.barrierThick;
+    const bodyLen = BOX_CLAMP.barrierBodyLen;
+    const underH = -TABLE.thickness;
 
     const info = {
-      title: 'Front Straight Barrier Cylinder (CYL-2)',
-      text: 'Simple tabletop-mounted pneumatic stop cylinder (rotated 90° along X). Extends a straight barrier across the box front during filling and retracts clear to the right before ejection.',
-      live: () => `Phase: ${this._liveState.phase} · Barrier: ${this._liveState.clamped ? 'CLOSED' : 'OPEN'}`,
+      title: 'Under-Table Vertical Stop Cylinder (CYL-2)',
+      text: 'Pneumatic pop-up barrier cylinder mounted underneath the table. Moves vertically along Z to raise the horizontal stop bar above the tabletop during filling and retract it flush below the table before ejection.',
+      live: () => `Phase: ${this._liveState.phase} · Z-Barrier: ${this._liveState.clamped ? 'UP (LOCKED)' : 'DOWN (OPEN)'}`,
     };
 
-    // Flat mounting baseplate bolted directly on top of the table
-    const mount = new THREE.Mesh(new THREE.BoxGeometry(bodyLen + 10, 6, 48), MAT.darkSteel);
-    mount.position.copy(P((x0 + x1) / 2, by, 3));
+    // Under-table steel mounting flange bolted to underside of tabletop
+    const mount = new THREE.Mesh(new THREE.BoxGeometry(barW + 24, 10, 56), MAT.darkSteel);
+    mount.position.copy(P(0, by, underH - 5));
     tag(mount, info);
     fg.add(mount);
 
-    // Horizontal pneumatic cylinder barrel aligned along X
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, bodyLen - 16, 18), MAT.barrel);
-    barrel.rotation.z = Math.PI / 2;
-    barrel.position.copy(P((x0 + x1) / 2, by, hMid + 3));
+    // Vertical pneumatic cylinder barrel hanging under the table
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, bodyLen - 16, 20), MAT.barrel);
+    barrel.position.copy(P(0, by, underH - 10 - bodyLen / 2));
     tag(barrel, info);
     fg.add(barrel);
 
-    // Left & right cylinder end caps + brass air fittings
-    for (const cx of [x0 + 6, x1 - 6]) {
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(12, 28, 32), MAT.endCap);
-      cap.position.copy(P(cx, by, hMid + 3));
+    // Top & bottom end caps + brass fittings
+    for (const ch of [underH - 16, underH - 10 - bodyLen + 6]) {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(40, 14, 40), MAT.endCap);
+      cap.position.copy(P(0, by, ch));
       tag(cap, info);
-      const fit = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 10, 10), MAT.brass);
-      fit.position.copy(P(cx, by - 10, hMid + 20));
+      const fit = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 12, 10), MAT.brass);
+      fit.rotation.z = Math.PI / 2;
+      fit.position.copy(P(25, by, ch));
       fg.add(cap, fit);
     }
 
-    // Solenoid valve & status LED mounted neatly on front side of barrel
-    const valve = new THREE.Mesh(new THREE.BoxGeometry(28, 18, 16), MAT.valve);
-    valve.position.copy(P(x0 + 48, by - 24, hMid + 1));
+    // Solenoid valve & status LED mounted on side of under-table barrel
+    const valve = new THREE.Mesh(new THREE.BoxGeometry(20, 32, 22), MAT.valve);
+    valve.position.copy(P(-32, by, underH - 60));
     tag(valve, info);
     this.barrierLedMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x000000 });
     const led = new THREE.Mesh(new THREE.BoxGeometry(8, 8, 8), this.barrierLedMat);
-    led.position.copy(P(x0 + 48, by - 24, hMid + 13));
+    led.position.copy(P(-44, by, underH - 56));
     fg.add(valve, led);
 
-    // Straight extending barrier bar (scales cleanly from cylinder face x0 out to barrierTipX)
-    this.barrierBar = new THREE.Mesh(
-      new THREE.BoxGeometry(1, BOX_CLAMP.barrierHeight, BOX_CLAMP.barrierThick),
-      MAT.jaw
-    );
-    tag(this.barrierBar, info);
-    fg.add(this.barrierBar);
+    // Tabletop slot trim bezel around the pop-up barrier slot
+    const slotRim = new THREE.Mesh(new THREE.BoxGeometry(barW + 14, 3, barT + 8), MAT.darkSteel);
+    slotRim.position.copy(P(0, by, 0.5));
+    tag(slotRim, info);
+    fg.add(slotRim);
 
-    // Rubber bumper strip along the +planY face of the barrier bar
-    this.barrierPad = new THREE.Mesh(
-      new THREE.BoxGeometry(1, BOX_CLAMP.barrierHeight - 4, 2.5),
-      MAT.pad
-    );
-    tag(this.barrierPad, info);
-    fg.add(this.barrierPad);
+    // Vertical piston rod + twin guide rods extending along Z (height)
+    this.barrierRodBaseH = underH - 12;
+    this.barrierRod = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 1, 14), MAT.chrome);
+    tag(this.barrierRod, info);
+    fg.add(this.barrierRod);
 
-    // Yellow safety end-cap at the moving tip of the barrier
-    this.barrierTip = new THREE.Mesh(
-      new THREE.BoxGeometry(6, BOX_CLAMP.barrierHeight + 2, BOX_CLAMP.barrierThick + 2),
-      MAT.yellow
-    );
-    tag(this.barrierTip, info);
-    fg.add(this.barrierTip);
+    this.barrierGuideRods = [];
+    for (const gx of [-barW * 0.36, barW * 0.36]) {
+      const gr = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 4.5, 1, 12), MAT.chrome);
+      gr.position.copy(P(gx, by, underH));
+      tag(gr, info);
+      this.barrierGuideRods.push(gr);
+      fg.add(gr);
+    }
+
+    // Moving horizontal straight stop bar (travels vertically along Z)
+    this.barrierHead = new THREE.Group();
+    const barMesh = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, barT), MAT.jaw);
+    tag(barMesh, info);
+    const padMesh = new THREE.Mesh(new THREE.BoxGeometry(barW - 8, barH - 4, 2.5), MAT.pad);
+    padMesh.position.z = -(barT / 2 + 1.25); // faces +planY (toward box front)
+    tag(padMesh, info);
+    const topStrip = new THREE.Mesh(new THREE.BoxGeometry(barW + 2, 3, barT + 1), MAT.yellow);
+    topStrip.position.y = barH / 2 + 1.5;
+    tag(topStrip, info);
+    this.barrierHead.add(barMesh, padMesh, topStrip);
+    fg.add(this.barrierHead);
 
     this.group.add(fg);
+  }
+
+  /** Reconfigure magazine guides, spare stack, CYL-1 U-jaw, and under-table Z barrier for 2x2 / 3x3 / 5x5 boxes. */
+  setBoxGrid(grid) {
+    const spec = boxSpec(grid);
+    this._grid = spec.grid;
+
+    // 1. Reposition yellow corner guides & resize elevator plate
+    const gOff = spec.aperture / 2 + 2;
+    for (const g of this.magazineGuides) {
+      g.position.x = g.userData.sx * gOff;
+      g.position.z = g.userData.sz * gOff;
+    }
+    const plateScale = (spec.size + 4) / (BOX.size + 4);
+    this.elevatorPlateMesh.scale.set(plateScale, 1, plateScale);
+
+    // 2. Rebuild stacked spare boxes at new physical size & grid
+    this._rebuildStackBoxes(spec.grid);
+
+    // 3. Swap CYL-1 ] U-jaw to match active box width
+    const prevJawPos = this.backJaw.position.clone();
+    this.backGroup.remove(this.backJaw);
+    this.backJaw = makeUJaw(-1, this._backInfo, spec.size);
+    this.backJaw.position.copy(prevJawPos);
+    this.backGroup.add(this.backJaw);
+
+    // 4. Reposition & resize under-table Z barrier cylinder (CYL-2)
+    this._buildBarrierCylinder(spec.grid);
+    this.group.traverse(obj => {
+      if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; }
+    });
   }
 
   /** Apply computed kinematic state to all 3D meshes. */
@@ -344,19 +406,19 @@ export class BoxHandlingSystem {
     this.backRod.scale.set(1, innerLen, 1);
     this.backRod.position.copy(P(0, (stage2TipY + jawBackY) / 2, hMid + 2));
 
-    // 3. Side-mounted straight barrier cylinder (CYL-2) along X
-    const barStartX = BOX_CLAMP.barrierBodyStartX;
-    const barLen = Math.max(12, barStartX - sw.barrierTipX);
-    const barMidX = (barStartX + sw.barrierTipX) / 2;
-    const by = BOX_CLAMP.barrierY;
-
-    this.barrierBar.scale.set(barLen, 1, 1);
-    this.barrierBar.position.copy(P(barMidX, by, hMid));
-
-    this.barrierPad.scale.set(Math.max(4, barLen - 8), 1, 1);
-    this.barrierPad.position.copy(P(barMidX, by + BOX_CLAMP.barrierThick / 2 + 1.25, hMid));
-
-    this.barrierTip.position.copy(P(sw.barrierTipX - 3, by, hMid));
+    // 3. Under-table vertical Z-stroke barrier cylinder (CYL-2)
+    const by = this._barrierY;
+    const bh = sw.barrierH;
+    this.barrierHead.position.copy(P(0, by, bh));
+    const barBottomH = bh - BOX_CLAMP.barrierHeight / 2;
+    const zRodLen = Math.max(4, barBottomH - this.barrierRodBaseH);
+    const zRodMidH = this.barrierRodBaseH + zRodLen / 2;
+    this.barrierRod.scale.set(1, zRodLen, 1);
+    this.barrierRod.position.copy(P(0, by, zRodMidH));
+    for (const gr of this.barrierGuideRods) {
+      gr.scale.set(1, zRodLen, 1);
+      gr.position.y = zRodMidH;
+    }
 
     // 4. Pneumatic solenoid LEDs
     const ledOn = air ? 0x00c8ff : 0x000000;

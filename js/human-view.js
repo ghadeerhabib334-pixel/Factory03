@@ -3,7 +3,7 @@
 // - WASD / Arrow movement with subtle head-bob & smooth AABB collision sliding
 // - Pointer Lock mouse look (click canvas) + drag-to-look fallback when unlocked
 import * as THREE from 'three';
-import { FLOOR_Y, HALL, FACTORY_COLLIDERS } from './factory-env.js';
+import { FLOOR_Y, HALL_BOUNDS, FACTORY_COLLIDERS } from './factory-env.js';
 
 const STAND_EYE_Y = FLOOR_Y + 1650; // +890 mm
 const CROUCH_EYE_Y = FLOOR_Y + 680; // -80 mm (eye level with rear PLC cabinet & box store)
@@ -129,10 +129,9 @@ export class HumanViewController {
   }
 
   _resolveCollisions(x, z) {
-    const hw = HALL.width / 2 - PLAYER_RADIUS - 140;
-    const hd = HALL.depth / 2 - PLAYER_RADIUS - 140;
-    x = Math.max(-hw, Math.min(hw, x));
-    z = Math.max(-hd, Math.min(hd, z));
+    const pad = PLAYER_RADIUS + 140;
+    x = Math.max(HALL_BOUNDS.minX + pad, Math.min(HALL_BOUNDS.maxX - pad, x));
+    z = Math.max(HALL_BOUNDS.minZ + pad, Math.min(HALL_BOUNDS.maxZ - pad, z));
 
     for (const b of FACTORY_COLLIDERS) {
       const cx = Math.max(b.minX, Math.min(x, b.maxX));

@@ -2,13 +2,15 @@
 // Universal colour-independent scheduler: all 4 robots can pick from any tray.
 // Trays hold 30..45 randomly scattered non-overlapping chocolates reachable by all 4 robots.
 import {
-  COLORS, ROBOTS, MOTION, TOOL, BOX, BOX_ZONE_RADIUS, TRAY, TRAY_X, TRAY_COUNT,
+  COLORS, ROBOTS, MOTION, TOOL, BOX, boxSpec, BOX_ZONE_RADIUS, TRAY, TRAY_X, TRAY_COUNT,
 } from './config.js';
 import { ik } from './kinematics.js';
 import { pairGap, segDist, CLEARANCE } from './collision.js';
 
-export function slotXY(r, c) {
-  return { x: BOX.center.x + (c - 1) * BOX.pitch, y: BOX.center.y + (1 - r) * BOX.pitch };
+export function slotXY(r, c, grid = BOX.grid) {
+  const spec = boxSpec(grid);
+  const mid = (spec.grid - 1) / 2;
+  return { x: BOX.center.x + (c - mid) * spec.pitch, y: BOX.center.y + (mid - r) * spec.pitch };
 }
 
 export function parkXY(robot) {
@@ -17,6 +19,7 @@ export function parkXY(robot) {
 
 export function pieceBelongsToRobot(def, color, p) {
   if (!def.colors.includes(color)) return false;
+  if (!def.ySign) return true;
   return def.ySign > 0 ? p.y >= 0 : p.y < 0;
 }
 
@@ -43,8 +46,8 @@ export function fullSingleTray(color, rng = Math.random, robotDefs = ROBOTS) {
   const target = TRAY_COUNT.min + Math.floor(rng() * (TRAY_COUNT.max - TRAY_COUNT.min + 1));
   const list = [];
   const cx = TRAY_X[color];
-  const topRb = robotDefs.find(r => r.colors.includes(color) && r.ySign > 0);
-  const botRb = robotDefs.find(r => r.colors.includes(color) && r.ySign < 0);
+  const topRb = robotDefs.find(r => r.colors.includes(color) && r.ySign >= 0);
+  const botRb = robotDefs.find(r => r.colors.includes(color) && r.ySign <= 0);
   let tries = 0;
   while (list.length < target && tries < 10000) {
     tries++;
@@ -152,6 +155,8 @@ export function buildCycle(pattern, trays = fullTrays(), opts = {}) {
     ? new Set(opts.enabledRobots)
     : new Set(robotDefs.map(r => r.id));
   const enabledDefs = robotDefs.filter(r => enabledSet.has(r.id));
+  const singleArm = enabledDefs.length === 1;
+  const grid = pattern.length;
   const preFilled = (opts.preFilled || []).map(p => ({ ...p, slot: { ...p.slot } }));
   const preFilledKeys = new Set(preFilled.map(p => `${p.slot.r},${p.slot.c}`));
 
@@ -168,7 +173,7 @@ export function buildCycle(pattern, trays = fullTrays(), opts = {}) {
   const reachableCount = color =>
     (stock[color] || []).filter(p => p.present && enabledDefs.some(def => pieceBelongsToRobot(def, color, p))).length;
   const neededByColor = { red: 0, blue: 0, green: 0, purple: 0 };
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+  for (let r = 0; r < grid; r++) for (let c = 0; c < grid; c++) {
     const color = pattern[r][c];
     if (!color || preFilledKeys.has(`${r},${c}`)) continue;
     if (neededByColor[color] < reachableCount(color)) {
@@ -311,13 +316,19 @@ export function buildCycle(pattern, trays = fullTrays(), opts = {}) {
         const item = chooseTrayItem(rb, cand.j.color);
         if (!item) continue;
         const p = { x: item.x, y: item.y };
+        const moveToTray = singleArm
+          ? [{ moveTo: p, color: cand.j.color, label: `Move to ${cand.j.color} tray` }]
+          : transitSteps(rb.pos, p, rb.def, { color: cand.j.color, label: `Move to ${cand.j.color} tray` });
+        const afterPick = singleArm
+          ? []
+          : transitSteps(p, rb.def.wait, rb.def, { piece: item.id, color: cand.j.color, label: 'Move to box wait point' });
         const steps = [
-          ...transitSteps(rb.pos, p, rb.def, { color: cand.j.color, label: `Move to ${cand.j.color} tray` }),
+          ...moveToTray,
           { kind: 'settle', dur: MOTION.settle, color: cand.j.color, label: 'Settle' },
           { kind: 'zdown', dur: MOTION.zTime, z0: U, z1: D, Y1: true, color: cand.j.color, label: 'Z down (Y1)' },
           { kind: 'vac', dur: MOTION.vacTime, z0: D, z1: D, Y1: true, Y2: true, color: cand.j.color, label: 'Vacuum on (Y2), wait B1', mark: 'pick' },
           { kind: 'zup', dur: MOTION.zTime, z0: D, z1: U, Y2: true, piece: item.id, color: cand.j.color, label: 'Z up with piece' },
-          ...transitSteps(p, rb.def.wait, rb.def, { piece: item.id, color: cand.j.color, label: 'Move to box wait point' }),
+          ...afterPick,
         ];
         const built = makeSegs(rb.pos, rb.t, steps);
         if (!hasConflict(rb, built.segs)) {
@@ -352,15 +363,21 @@ export function buildCycle(pattern, trays = fullTrays(), opts = {}) {
         addWait(rb, boxFreeAt - rb.t, 'Waiting for box zone', job.id, job.color);
         continue;
       }
-      const s = slotXY(job.slot.r, job.slot.c);
+      const s = slotXY(job.slot.r, job.slot.c, grid);
+      const isLastPiece = pending.length === 0;
+      const postPlace = singleArm
+        ? (isLastPiece ? [{ moveTo: parkXY(rb.def), label: 'Return to safe park', mark: 'leaveBox' }] : [])
+        : [
+            { moveTo: rb.def.wait, label: 'Leave box zone', mark: 'leaveBox' },
+            { moveTo: parkXY(rb.def), label: 'Return to safe park' },
+          ];
       const steps = [
         { moveTo: s, piece: job.id, color: job.color, label: `Move to slot ${job.slot.r + 1},${job.slot.c + 1}` },
         { kind: 'settle', dur: MOTION.settle, Y2: true, piece: job.id, color: job.color, label: 'Settle' },
         { kind: 'zdown', dur: MOTION.zTime, z0: U, z1: D, Y1: true, Y2: true, piece: job.id, color: job.color, label: 'Z down (Y1) with piece' },
         { kind: 'blow', dur: MOTION.blowTime, z0: D, z1: D, Y1: true, Y3: true, color: job.color, label: 'Vacuum off, blow-off (Y3)', mark: 'place' },
-        { kind: 'zup', dur: MOTION.zTime, z0: D, z1: U, label: 'Z up' },
-        { moveTo: rb.def.wait, label: 'Leave box zone', mark: 'leaveBox' },
-        { moveTo: parkXY(rb.def), label: 'Return to safe park' },
+        { kind: 'zup', dur: MOTION.zTime, z0: D, z1: U, label: 'Z up', mark: singleArm && !isLastPiece ? 'leaveBox' : null },
+        ...postPlace,
       ];
       const built = makeSegs(rb.pos, rb.t, steps);
       if (hasConflict(rb, built.segs)) {
@@ -408,7 +425,7 @@ export function buildCycle(pattern, trays = fullTrays(), opts = {}) {
   events.push({ t: duration, robot: '-', text: missing.length ? 'Box cycle done (some slots empty: refill trays)' : 'Box full' });
 
   return {
-    pattern: pattern.map(r => r.slice()), robotDefs, segments, pieces, preFilled, events, duration, missing,
+    pattern: pattern.map(r => r.slice()), grid, robotDefs, segments, pieces, preFilled, events, duration, missing,
     enabledRobots: [...enabledSet],
     traysBefore: cloneTrays(trays), traysAfter: stock,
     boxIntervals: Object.fromEntries(robots.map(r => [r.def.id, r.boxIntervals || []])),

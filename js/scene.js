@@ -1,12 +1,11 @@
-// 3D station scene: single 2-arm sorting table matching 2.png with large trays
-// (30..45 random chocolates), central 3x3 box, 2 biglide robots, output conveyor,
-// industrial controllers & operator console, camera presets, workspace overlay,
-// explode view, and pneumatic box-swap animation.
+// 3D station scene: 1-arm wall-mounted sorting station with table underneath, large trays
+// (30..45 random chocolates), central 3x3 box, output conveyor, interactive 3D HMI screen,
+// wall-mounted PLC cabinet, camera presets, workspace overlay, and pneumatic box-swap animation.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   COLORS, COLOR_HEX, TABLE, CHOC, TRAY, TRAY_X, MAX_PIECES_PER_TRAY,
-  BOX, BOX_ZONE_RADIUS, CONVEYOR, BOX_STORE, ROBOTS, RAIL_HALF_LENGTH,
+  BOX, boxSpec, BOX_ZONE_RADIUS, CONVEYOR, BOX_STORE, ROBOTS,
 } from './config.js';
 import { slotXY } from './sequencer.js';
 import { ChocoRobot, P } from './robot.js';
@@ -16,14 +15,14 @@ import { FactoryEnvironment } from './factory-env.js';
 import { HumanViewController } from './human-view.js';
 
 export const CAMERA_PRESETS = {
-  Iso:      { pos: [0, 1450, 1950], target: [0, 110, 90] },
-  Top:      { pos: [0, 2650, 120],  target: [0, 0, 60] },
-  Front:    { pos: [0, 520, 2100],  target: [0, 140, 80] },
+  Iso:      { pos: [0, 1450, 2150], target: [0, 140, 80] },
+  Top:      { pos: [0, 2750, 140],  target: [0, 0, 60] },
+  Front:    { pos: [0, 560, 2250],  target: [0, 180, 60] },
   Box:      { pos: [280, 440, 460], target: [0, 40, 0] },
   BoxStore: { pos: [520, 260, 760], target: [0, -140, -60] },
   Conveyor: { pos: [-160, 560, 1280], target: [-160, 30, -CONVEYOR.y] },
-  Console:  { pos: [880, 360, 1120], target: [720, 60, -CONVEYOR.y + 30] },
-  Cabinet:  { pos: [-240, -200, -1250], target: [0, -300, -460] },
+  HMI:      { pos: [740, 470, 1250], target: [720, 340, -CONVEYOR.y + 30] },
+  Cabinet:  { pos: [2280, 280, 500], target: [2460, 180, -370] },
 };
 
 function tag(mesh, info) { mesh.userData.info = info; return mesh; }
@@ -140,18 +139,19 @@ function makeChocolate(color, idx) {
   base.position.y = CHOC.height * 0.325;
   const cap = new THREE.Mesh(new THREE.CylinderGeometry(CHOC.diameter * 0.38, CHOC.diameter * 0.48, CHOC.height * 0.38, 16), topMat);
   cap.position.y = CHOC.height * 0.82;
-  const info = { title: `${color} chocolate #${idx + 1}`, text: `Round praline (Ø ${CHOC.diameter} mm × ${CHOC.height} mm), pickable by the 2 biglide arms.` };
+  const info = { title: `${color} chocolate #${idx + 1}`, text: `Round praline (Ø ${CHOC.diameter} mm × ${CHOC.height} mm), pickable by the wall-mounted biglide arm.` };
   tag(base, info); tag(cap, info);
   g.add(base, cap);
   return g;
 }
 
-export function makeBoxGroup(customInfo = null) {
+export function makeBoxGroup(customInfo = null, grid = BOX.grid) {
   const g = new THREE.Group();
-  const S = BOX.size, W = BOX.wall, F = BOX.floor, t = 4;
+  const spec = boxSpec(grid);
+  const N = spec.grid, S = spec.size, W = spec.wall, F = spec.floor, t = 4;
   const outerMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.7 });
   const divMat = new THREE.MeshStandardMaterial({ color: 0xd4b483, roughness: 0.75 });
-  const info = customInfo || { title: '3×3 Chocolate Box', text: `Central sorting box (${S} × ${S} mm, 9 slots at ${BOX.pitch} mm pitch). Only one robot tip may enter the box zone at a time.` };
+  const info = customInfo || { title: `${N}×${N} Chocolate Box (${S / 10}×${S / 10} cm)`, text: `Central sorting box (${S} × ${S} mm, ${N * N} slots at ${spec.pitch} mm pitch).` };
 
   const floor = new THREE.Mesh(new THREE.BoxGeometry(S, F, S), outerMat);
   floor.position.y = F / 2;
@@ -170,7 +170,9 @@ export function makeBoxGroup(customInfo = null) {
     tag(m, info);
     g.add(m);
   }
-  for (const off of [-BOX.pitch / 2, BOX.pitch / 2]) {
+  const mid = (N - 1) / 2;
+  for (let i = 0; i < N - 1; i++) {
+    const off = (i + 0.5 - mid) * spec.pitch;
     const dx = new THREE.Mesh(new THREE.BoxGeometry(2, W - 4, S - 2 * t), divMat);
     dx.position.set(off, (W - 4) / 2 + F, 0);
     tag(dx, info);
@@ -245,7 +247,8 @@ export class StationScene {
     this.scene.add(this.boxHandling.group);
 
     // Central active box + group for chocolates already placed before a mid-box tray refill
-    this.boxGroup = makeBoxGroup();
+    this.boxGrid = BOX.grid;
+    this.boxGroup = makeBoxGroup(null, this.boxGrid);
     this.boxGroup.position.copy(P(BOX.center.x, BOX.center.y, 0));
     this.preFilledGroup = new THREE.Group();
     this._preFilledKey = '';
@@ -297,7 +300,7 @@ export class StationScene {
     const g = new THREE.Group();
     const topMat = new THREE.MeshStandardMaterial({ color: 0x232a36, roughness: 0.75, metalness: 0.15 });
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x323b49, roughness: 0.5, metalness: 0.5 });
-    const tableInfo = { title: 'Workstation table', text: `2-arm sorting table (${TABLE.length} × ${TABLE.width} mm) with central ${BOX_STORE.aperture}×${BOX_STORE.aperture} mm box-feed aperture.` };
+    const tableInfo = { title: 'Workstation table', text: `Sorting table (${TABLE.length} × ${TABLE.width} mm) positioned directly under the wall-mounted robot arm, with central ${BOX_STORE.aperture}×${BOX_STORE.aperture} mm box-feed aperture.` };
 
     const T = TABLE.thickness;
     const halfL = TABLE.length / 2;
@@ -332,20 +335,72 @@ export class StationScene {
       g.add(rim);
     }
 
-    // Rail outrigger beams derived from ROBOTS (2 rails: +435 and -435)
-    const railYs = [...new Set(ROBOTS.map(r => r.railY))];
-    for (const ry of railYs) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(RAIL_HALF_LENGTH * 2 + 80, 36, 44), frameMat);
-      beam.position.copy(P(0, ry, -18));
-      g.add(beam);
-    }
+    this._tableTopMat = topMat;
+    this._tableFrameMat = frameMat;
+    this.apertureInsertGroup = new THREE.Group();
+    g.add(this.apertureInsertGroup);
 
-    for (const lx of [-950, 950]) for (const lz of [-430, 430]) {
+    for (const lx of [-920, 920]) for (const lz of [-350, 350]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(55, TABLE.legHeight - TABLE.thickness, 55), frameMat);
       leg.position.set(lx, -TABLE.thickness - (TABLE.legHeight - TABLE.thickness) / 2, lz);
       g.add(leg);
     }
     this.scene.add(g);
+  }
+
+  _rebuildApertureInsert(grid) {
+    while (this.apertureInsertGroup.children.length) {
+      this.apertureInsertGroup.remove(this.apertureInsertGroup.children[0]);
+    }
+    const spec = boxSpec(grid);
+    const outerHalf = BOX_STORE.aperture / 2;
+    const innerHalf = spec.aperture / 2;
+    if (innerHalf >= outerHalf - 1) return;
+
+    const T = TABLE.thickness;
+    const strip = outerHalf - innerHalf;
+    const info = {
+      title: `Quick-Change Aperture Collar (${spec.grid}×${spec.grid})`,
+      text: `Machined steel tabletop insert adapting the ${BOX_STORE.aperture}×${BOX_STORE.aperture} mm box opening to ${spec.aperture}×${spec.aperture} mm for ${spec.size / 10}×${spec.size / 10} cm boxes.`,
+    };
+    const pieces = [
+      [strip, BOX_STORE.aperture, -(innerHalf + strip / 2), 0],
+      [strip, BOX_STORE.aperture,  (innerHalf + strip / 2), 0],
+      [spec.aperture, strip, 0,  (innerHalf + strip / 2)],
+      [spec.aperture, strip, 0, -(innerHalf + strip / 2)],
+    ];
+    for (const [w, d, cx, cy] of pieces) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, T, d), this._tableFrameMat);
+      m.position.copy(P(cx, cy, -T / 2));
+      m.castShadow = true;
+      m.receiveShadow = true;
+      tag(m, info);
+      this.apertureInsertGroup.add(m);
+    }
+  }
+
+  setBoxGrid(grid) {
+    const spec = boxSpec(grid);
+    if (spec.grid === this.boxGrid) return;
+    this.boxGrid = spec.grid;
+
+    const prevPos = this.boxGroup.position.clone();
+    const prevVis = this.boxGroup.visible;
+    this.boxGroup.remove(this.preFilledGroup);
+    this.scene.remove(this.boxGroup);
+
+    this.boxGroup = makeBoxGroup(null, spec.grid);
+    this.boxGroup.position.copy(prevPos);
+    this.boxGroup.visible = prevVis;
+    this.boxGroup.add(this.preFilledGroup);
+    this.boxGroup.traverse(obj => {
+      if (obj.isMesh) { obj.castShadow = true; obj.receiveShadow = true; }
+    });
+    this.scene.add(this.boxGroup);
+
+    this._rebuildApertureInsert(spec.grid);
+    this.boxHandling.setBoxGrid(spec.grid);
+    this._preFilledKey = '';
   }
 
   _buildTrays() {
@@ -354,7 +409,7 @@ export class StationScene {
     for (const color of COLORS) {
       const tg = new THREE.Group();
       const sx = TRAY.sizeX, sy = TRAY.sizeY, f = TRAY.floor;
-      const info = { title: `${color.toUpperCase()} chocolate tray`, text: `Large feeder tray (${sx} × ${sy} mm) holding 30–45 randomly scattered ${color} chocolates.` };
+      const info = { title: `${color.toUpperCase()} chocolate tray`, text: `Feeder tray (${sx / 10} × ${sy / 10} cm) holding randomly scattered ${color} chocolates.` };
 
       const floor = new THREE.Mesh(new THREE.BoxGeometry(sx, f, sy), bodyMat);
       floor.position.y = f / 2;
@@ -444,8 +499,8 @@ export class StationScene {
       }
     }
 
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(180, 12, 42), frameMat);
-    bridge.position.copy(P(0, -514, -6));
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(240, 12, 46), frameMat);
+    bridge.position.copy(P(0, -(TABLE.width / 2) - 18, -6));
     tag(bridge, convInfo);
     this.conveyorGroup.add(bridge);
 
@@ -496,24 +551,26 @@ export class StationScene {
   }
 
   addConveyorBox(boxNumber, filledGrid, startX = 0) {
+    const N = filledGrid.length;
+    const spec = boxSpec(N);
     const counts = { red: 0, blue: 0, green: 0, purple: 0 };
     let total = 0;
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
       const col = filledGrid[r][c];
       if (col) { counts[col]++; total++; }
     }
     const summary = COLORS.filter(c => counts[c]).map(c => `${counts[c]} ${c}`).join(', ') || 'empty';
     const info = {
-      title: `Completed Box #${boxNumber}`,
-      text: `Filled with ${total}/9 chocolates (${summary}). Click the rotating golden coin above this box to collect it (+1 coin).`,
+      title: `Completed ${N}×${N} Box #${boxNumber} (${spec.size / 10}×${spec.size / 10} cm)`,
+      text: `Filled with ${total}/${N * N} chocolates (${summary}). Click the rotating golden coin above this box to collect it (+1 coin).`,
     };
-    const g = makeBoxGroup(info);
+    const g = makeBoxGroup(info, N);
     let idx = 0;
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
       const col = filledGrid[r][c];
       if (!col) continue;
       const m = makeChocolate(col, idx++);
-      const xy = slotXY(r, c);
+      const xy = slotXY(r, c, N);
       m.position.set(xy.x, BOX.floor, -xy.y);
       g.add(m);
     }
@@ -631,9 +688,9 @@ export class StationScene {
   isPointerLocked() { return this.humanView.isLocked; }
   requestPointerLock() { this.humanView.requestPointerLock(); }
 
-  _syncPreFilled(preFilled) {
+  _syncPreFilled(preFilled, grid = this.boxGrid) {
     const list = preFilled || [];
-    const key = list.map(p => `${p.slot.r},${p.slot.c}:${p.color}`).join('|');
+    const key = `${grid}|` + list.map(p => `${p.slot.r},${p.slot.c}:${p.color}`).join('|');
     if (key === this._preFilledKey) return;
     this._preFilledKey = key;
     while (this.preFilledGroup.children.length) {
@@ -641,7 +698,7 @@ export class StationScene {
     }
     list.forEach((p, idx) => {
       const m = makeChocolate(p.color, idx);
-      const xy = slotXY(p.slot.r, p.slot.c);
+      const xy = slotXY(p.slot.r, p.slot.c, grid);
       m.position.set(xy.x, BOX.floor, -xy.y);
       this.preFilledGroup.add(m);
     });
@@ -680,13 +737,25 @@ export class StationScene {
       dt: opts.dt || 0,
       autoSwap: !!opts.autoSwap,
       conveyorPaused: !!opts.conveyorPaused,
+      boxesDone: opts.boxesDone ?? 0,
+      coins: opts.coins ?? 0,
+      conveyorCount: opts.conveyorCount ?? 0,
+      boxStock: opts.boxStock ?? BOX_STORE.capacity,
+      trayStock: opts.trayStock,
+      trayCap: opts.trayCap,
+      robotState: st.robots[ROBOTS[0].id],
+      pattern: cycle.pattern,
     });
+
+    const activeGrid = cycle.grid || cycle.pattern?.length || this.boxGrid;
+    if (activeGrid !== this.boxGrid) this.setBoxGrid(activeGrid);
 
     const sw = computeBoxSwapState(opts.swapProgress ?? -1, {
       stock: opts.boxStock ?? BOX_STORE.capacity,
       hasActiveBox: opts.hasActiveBox ?? true,
       hasNextBox: opts.hasNextBox ?? ((opts.boxStock ?? BOX_STORE.capacity) > 0),
       refillLift: !!opts.refillLift,
+      boxGrid: activeGrid,
     });
     this.boxGroup.visible = sw.boxVisible;
     this.boxGroup.position.copy(P(sw.boxX, sw.boxY, sw.boxH));
@@ -705,7 +774,7 @@ export class StationScene {
 
     const boxX = sw.boxX, boxY = sw.boxY, boxH = sw.boxH;
     const hideBoxPieces = sw.hideBoxPieces;
-    this._syncPreFilled(cycle.preFilled);
+    this._syncPreFilled(cycle.preFilled, activeGrid);
     this.preFilledGroup.visible = !hideBoxPieces;
 
     const pieceById = new Map(st.pieces.map(p => [p.id, p]));
@@ -726,7 +795,7 @@ export class StationScene {
             mesh.visible = true;
             mesh.position.copy(P(rs.x, rs.y, rs.z - CHOC.height));
           } else {
-            const xy = slotXY(p.slot.r, p.slot.c);
+            const xy = slotXY(p.slot.r, p.slot.c, activeGrid);
             mesh.visible = !hideBoxPieces;
             mesh.position.copy(P(boxX + xy.x, boxY + xy.y, boxH + BOX.floor));
           }

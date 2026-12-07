@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ik, fk } from '../js/kinematics.js';
-import { ROBOTS } from '../js/config.js';
+import { ROBOTS, VALID_BOX_GRIDS } from '../js/config.js';
+import { slotXY } from '../js/sequencer.js';
 
 test('fk(ik(p)) == p for reachable points', () => {
   for (const r of ROBOTS) {
@@ -15,18 +16,20 @@ test('fk(ik(p)) == p for reachable points', () => {
   }
 });
 
-test('2-arm robots reach all 4 trays and all 9 central box slots', () => {
-  for (const r of ROBOTS) {
-    const yEdge = r.ySign > 0 ? 284 : -284;
-    for (const x of [-859, -450, 0, 450, 859]) {
-      for (const y of [0, yEdge]) {
-        const c = ik({ x, y }, r);
-        assert.ok(c !== null, `${r.id} cannot reach (${x}, ${y})`);
-      }
+test('wall-mounted arm reaches all 4 trays (40x80 cm full depth) and all 25 central 5x5 box slots', () => {
+  assert.equal(ROBOTS.length, 1);
+  const r = ROBOTS[0];
+  for (const x of [-944, -350, 0, 350, 944]) {
+    for (const y of [-374, 0, 374]) {
+      const c = ik({ x, y }, r);
+      assert.ok(c !== null, `${r.id} cannot reach (${x}, ${y})`);
     }
-    for (const bx of [-40, 0, 40]) {
-      for (const by of [-40, 0, 40]) {
-        assert.ok(ik({ x: bx, y: by }, r) !== null, `${r.id} cannot reach box slot (${bx}, ${by})`);
+  }
+  for (const g of VALID_BOX_GRIDS) {
+    for (let rIdx = 0; rIdx < g; rIdx++) {
+      for (let cIdx = 0; cIdx < g; cIdx++) {
+        const pt = slotXY(rIdx, cIdx, g);
+        assert.ok(ik(pt, r) !== null, `${r.id} cannot reach ${g}x${g} box slot (${rIdx},${cIdx})`);
       }
     }
   }
@@ -34,6 +37,6 @@ test('2-arm robots reach all 4 trays and all 9 central box slots', () => {
 
 test('unreachable points return null', () => {
   const r = ROBOTS[0];
-  assert.equal(ik({ x: 0, y: r.railY - 700 }, r), null);  // beyond link length (580)
-  assert.equal(ik({ x: 1600, y: 0 }, r), null);            // carriage limit (1460)
+  assert.equal(ik({ x: 0, y: r.railY - 950 }, r), null);  // beyond link length (890)
+  assert.equal(ik({ x: 2000, y: 0 }, r), null);            // carriage limit (1880)
 });

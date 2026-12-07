@@ -4,7 +4,7 @@
 // - Pneumatic Z cylinder, suction cup, valve block & vacuum switch B1
 // Plan coordinates (x, y, h) map to three.js as (x, h, -y).
 import * as THREE from 'three';
-import { LINK_LENGTH, TOOL, RAIL_HALF_LENGTH } from './config.js';
+import { LINK_LENGTH, TOOL, RAIL_HALF_LENGTH, WALL_Y } from './config.js';
 import { fk } from './kinematics.js';
 
 export const P = (x, y, h) => new THREE.Vector3(x, h, -y);
@@ -44,18 +44,36 @@ export class ChocoRobot {
     const id = def.id;
     const num = id.slice(1); // '1'..'4'
 
-    // Rail beam + posts
+    // Rail beam + wall-mounted backplate & cantilevered brackets (no table posts)
     const rail = new THREE.Mesh(new THREE.BoxGeometry(RAIL_HALF_LENGTH * 2, 30, 30), M.rail);
     rail.position.copy(P(0, def.railY, railTop - 15));
-    tag(rail, { title: `${id} linear rail`, text: `Profile rail of ${def.name}. Carriages slide along it driven by timing belts from servo motors M${num}A & M${num}B.` });
+    tag(rail, { title: `${id} wall-mounted linear rail`, text: `Profile rail of ${def.name}, rigidly bolted to the factory wall above the sorting table. Carriages slide along it driven by servo motors M${num}A & M${num}B.` });
     this.group.add(rail);
 
-    for (const px of [-RAIL_HALF_LENGTH, -RAIL_HALF_LENGTH / 2, RAIL_HALF_LENGTH / 2, RAIL_HALF_LENGTH]) {
-      const ph = railTop - 30;
-      const post = new THREE.Mesh(new THREE.BoxGeometry(40, ph, 40), M.post);
-      post.position.copy(P(px, def.railY, ph / 2));
-      tag(post, { title: `${id} rail post`, text: 'Extruded aluminium rail support post bolted to the frame.' });
-      this.group.add(post);
+    const wallSpan = WALL_Y - def.railY; // distance from rail center to wall face (e.g. 90 mm)
+    const wallPlate = new THREE.Mesh(new THREE.BoxGeometry(RAIL_HALF_LENGTH * 2 + 120, 120, 16), M.post);
+    wallPlate.position.copy(P(0, WALL_Y - 8, railTop - 42));
+    tag(wallPlate, { title: `${id} wall mounting channel`, text: 'Heavy-duty structural steel wall plate anchoring the linear rail axes directly to the factory wall above the table.' });
+    this.group.add(wallPlate);
+
+    for (const px of [-RAIL_HALF_LENGTH, -RAIL_HALF_LENGTH / 2, 0, RAIL_HALF_LENGTH / 2, RAIL_HALF_LENGTH]) {
+      const bracketInfo = { title: `${id} wall support bracket`, text: 'Cantilevered steel bracket with gusset anchoring the linear rail to the wall.' };
+      // Horizontal cantilever arm from wall to under rail
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(44, 24, wallSpan + 18), M.post);
+      arm.position.copy(P(px, def.railY + wallSpan / 2 - 4, railTop - 42));
+      tag(arm, bracketInfo);
+      // Lower diagonal gusset bracing against the wall
+      const gusset = new THREE.Mesh(new THREE.BoxGeometry(28, 72, Math.max(20, wallSpan - 12)), M.post);
+      gusset.position.copy(P(px, WALL_Y - (wallSpan - 12) / 2 - 12, railTop - 88));
+      tag(gusset, bracketInfo);
+      // Wall anchor bolts
+      for (const bh of [railTop - 6, railTop - 86]) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 10, 8), M.pin);
+        bolt.rotation.x = Math.PI / 2;
+        bolt.position.copy(P(px, WALL_Y - 18, bh));
+        this.group.add(bolt);
+      }
+      this.group.add(arm, gusset);
     }
 
     // Timing belt along rail
@@ -64,7 +82,7 @@ export class ChocoRobot {
     tag(belt, { title: `${id} GT3 timing belt`, text: 'Steel-reinforced timing belt coupling servo drive pulleys to the linear carriages.' });
     this.group.add(belt);
 
-    // 2 Servo motors (M*A left, M*B right) + rotating pulleys + inductive limit switches
+    // 2 Servo motors (M*A left, M*B right) mounted to the wall-rail ends + rotating pulleys + limit switches
     this.pulleys = [];
     this.motorLeds = [];
     const outDir = def.side === 'top' ? 1 : -1;
@@ -72,27 +90,26 @@ export class ChocoRobot {
       const sx = i === 0 ? -RAIL_HALF_LENGTH + 20 : RAIL_HALF_LENGTH - 20;
       const axisName = `M${num}${i === 0 ? 'A' : 'B'}`;
       const mg = new THREE.Group();
-      mg.position.copy(P(sx, def.railY + outDir * 56, railTop - 14));
+      mg.position.copy(P(sx, def.railY + outDir * 44, railTop - 14));
 
-      const body = new THREE.Mesh(new THREE.BoxGeometry(58, 58, 74), M.motor);
-      const enc = new THREE.Mesh(new THREE.BoxGeometry(52, 52, 22), M.encoder);
-      enc.position.z = -outDir * 48;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(56, 56, 54), M.motor);
+      const enc = new THREE.Mesh(new THREE.BoxGeometry(50, 50, 18), M.encoder);
+      enc.position.z = -outDir * 35;
       const ledMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, emissive: 0x16a34a });
       const led = new THREE.Mesh(new THREE.BoxGeometry(10, 6, 6), ledMat);
-      led.position.set(0, 31, -outDir * 15);
+      led.position.set(0, 30, -outDir * 10);
       this.motorLeds.push(ledMat);
 
       const pulley = new THREE.Mesh(new THREE.CylinderGeometry(16, 16, 20, 12), M.pulley);
       pulley.rotation.x = Math.PI / 2;
-      pulley.position.z = outDir * 42;
-      // Add key/spoke mark so pulley spin is visible
+      pulley.position.z = outDir * 30;
       const spoke = new THREE.Mesh(new THREE.BoxGeometry(28, 22, 4), M.motor);
       pulley.add(spoke);
       this.pulleys.push(pulley);
 
       const mInfo = {
-        title: `Servo Motor ${axisName} (${id} axis ${i + 1})`,
-        text: `Closed-loop 400 W AC servo motor with 20-bit encoder driving ${id} carriage ${i + 1} via steel-core timing belt.`,
+        title: `Servo Motor ${axisName} (${id} wall axis ${i + 1})`,
+        text: `Wall-mounted closed-loop 400 W AC servo motor with 20-bit encoder driving ${id} carriage ${i + 1} via steel-core timing belt.`,
         live: s => `pos x${i + 1} = ${(i ? s.x2 : s.x1).toFixed(1)} mm`,
       };
       tag(body, mInfo); tag(enc, mInfo); tag(pulley, mInfo);
@@ -107,26 +124,26 @@ export class ChocoRobot {
       this.group.add(sw);
     }
 
-    // Dedicated compact 24 V DC diaphragm vacuum pump (VP1..VP4) mounted near home end of rail
-    const pumpX = def.homeX < 0 ? -RAIL_HALF_LENGTH + 185 : RAIL_HALF_LENGTH - 185;
-    const pumpY = def.railY + outDir * 58;
+    // Dedicated compact 24 V DC diaphragm vacuum pump (VP1) wall-mounted beside the left rail bracket
+    const pumpX = def.homeX < 0 ? -RAIL_HALF_LENGTH + 220 : RAIL_HALF_LENGTH - 220;
+    const pumpY = WALL_Y - 46;
     const pg = new THREE.Group();
-    pg.position.copy(P(pumpX, pumpY, 55));
-    const pBracket = new THREE.Mesh(new THREE.BoxGeometry(110, 10, 82), M.post);
-    pBracket.position.y = -48;
-    const pMotor = new THREE.Mesh(new THREE.CylinderGeometry(32, 32, 76, 18), M.motor);
+    pg.position.copy(P(pumpX, pumpY, railTop - 145));
+    const pBracket = new THREE.Mesh(new THREE.BoxGeometry(126, 92, 12), M.post);
+    pBracket.position.set(8, 0, -40);
+    const pMotor = new THREE.Mesh(new THREE.CylinderGeometry(30, 30, 72, 18), M.motor);
     pMotor.rotation.z = Math.PI / 2;
     pMotor.position.x = -12;
-    const pHead = new THREE.Mesh(new THREE.BoxGeometry(44, 62, 56), M.pumpHead);
-    pHead.position.set(36, 4, 0);
+    const pHead = new THREE.Mesh(new THREE.BoxGeometry(42, 58, 52), M.pumpHead);
+    pHead.position.set(34, 4, 0);
     const pFitting = new THREE.Mesh(new THREE.CylinderGeometry(6, 6, 18, 10), M.brass);
-    pFitting.position.set(36, 42, 0);
+    pFitting.position.set(34, 40, 0);
     this.pumpLedMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x000000 });
     const pLed = new THREE.Mesh(new THREE.BoxGeometry(12, 8, 8), this.pumpLedMat);
-    pLed.position.set(36, 36, -outDir * 28);
+    pLed.position.set(34, 34, 28);
     const pInfo = {
-      title: `Vacuum Pump VP${num} (${id} dedicated)`,
-      text: `Compact 24 V DC oil-free diaphragm vacuum pump dedicated exclusively to ${id}. Eliminates centralized compressed-air lines.`,
+      title: `Vacuum Pump VP${num} (${id} wall-mounted)`,
+      text: `Wall-mounted 24 V DC oil-free diaphragm vacuum pump dedicated exclusively to ${id}.`,
       live: s => `pump ${s.Y2 ? 'RUNNING (-0.75 bar)' : 'standby'} | B1 grip ${on(s.B1)}`,
     };
     tag(pMotor, pInfo); tag(pHead, pInfo); tag(pFitting, pInfo);

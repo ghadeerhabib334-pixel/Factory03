@@ -1,27 +1,36 @@
-// Realistic industrial factory hall surrounding the 2-arm chocolate sorting cell:
+// Realistic industrial factory hall surrounding the 1-arm wall-mounted chocolate sorting cell:
+// - Back mounting wall sits directly behind the sorting table (z = -WALL_Y) supporting the robot rail
 // - Procedural PBR epoxy concrete floor with expansion joints & hazard perimeter markings
-// - Anti-fatigue rubber operator mat in front of conveyor & console
+// - Anti-fatigue rubber operator mat in front of conveyor & HMI terminal
 // - Industrial hall walls (concrete wainscoting + insulated panels), I-beam columns, roof trusses
 // - Overhead LED high-bay lights, wall safety signage, clerestory windows & roll-up bay door
 // - Side safety bollards & polycarbonate guards, Euro-pallet with cartons, stainless packing cart
 import * as THREE from 'three';
-import { TABLE } from './config.js';
+import { TABLE, WALL_Y } from './config.js';
 
 export const FLOOR_Y = -TABLE.legHeight; // -760 mm
-export const HALL = { width: 14000, depth: 12000, height: 4600 };
+export const HALL = { width: 14000, depth: 8200, height: 4600 };
+export const HALL_BOUNDS = {
+  minX: -HALL.width / 2,
+  maxX:  HALL.width / 2,
+  minZ: -WALL_Y,
+  maxZ: -WALL_Y + HALL.depth,
+};
 
 // Solid AABB colliders in Three.js world (x, z) for Human View walk-around collision
 export const FACTORY_COLLIDERS = [
-  // Sorting table + linear rails + side safety guards
-  { minX: -1720, maxX: 1720, minZ: -540, maxZ: 540 },
+  // Compact sorting table + side safety guards against the back wall
+  { minX: -2120, maxX: 2120, minZ: -WALL_Y, maxZ: 460 },
   // Output conveyor belt
-  { minX: -640, maxX: 290, minZ: 520, maxZ: 740 },
-  // Operator console pedestal
-  { minX: 580, maxX: 860, minZ: 560, maxZ: 760 },
+  { minX: -760, maxX: 340, minZ: 440, maxZ: 720 },
+  // Operator HMI pedestal
+  { minX: 560, maxX: 880, minZ: 500, maxZ: 740 },
+  // Wall-mounted PLC electrical cabinet (right of cell)
+  { minX: 2170, maxX: 2770, minZ: -WALL_Y, maxZ: -WALL_Y + 320 },
   // Stainless-steel packing cart near conveyor discharge
   { minX: -2420, maxX: -1540, minZ: 820, maxZ: 1440 },
-  // Stacked Euro-pallet with shipping cartons (rear-left corner)
-  { minX: -4150, maxX: -2650, minZ: -2950, maxZ: -1450 },
+  // Stacked Euro-pallet with shipping cartons (left side of hall)
+  { minX: -4350, maxX: -2850, minZ: 1650, maxZ: 3150 },
 ];
 
 function makeEpoxyFloorTexture(isLight) {
@@ -143,18 +152,18 @@ export class FactoryEnvironment {
   }
 
   _buildFloorAndMarkings() {
+    const zMid = (HALL_BOUNDS.minZ + HALL_BOUNDS.maxZ) / 2;
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(HALL.width, HALL.depth), this.mats.floor);
     floor.rotation.x = -Math.PI / 2;
-    floor.position.y = FLOOR_Y;
+    floor.position.set(0, FLOOR_Y, zMid);
     floor.receiveShadow = true;
     this.group.add(floor);
 
-    // Hazard perimeter tape rectangle around the robot cell (x: ±1880, z: -860..+920)
+    // Hazard perimeter tape around the wall-mounted robot cell (x: ±2120, z: -535..+900)
     const hzMat = new THREE.MeshStandardMaterial({ map: this.hazardTex, roughness: 0.6 });
     const tapeW = 85;
-    const x1 = -1880, x2 = 1880, z1 = -880, z2 = 900;
+    const x1 = -2120, x2 = 2120, z1 = -WALL_Y + 45, z2 = 900;
     const strips = [
-      [x2 - x1 + tapeW, tapeW, (x1 + x2) / 2, z1],
       [x2 - x1 + tapeW, tapeW, (x1 + x2) / 2, z2],
       [tapeW, z2 - z1, x1, (z1 + z2) / 2],
       [tapeW, z2 - z1, x2, (z1 + z2) / 2],
@@ -174,7 +183,7 @@ export class FactoryEnvironment {
     lane.receiveShadow = true;
     this.group.add(lane);
 
-    // Anti-fatigue rubber operator mat in front of conveyor & operator console
+    // Anti-fatigue rubber operator mat in front of conveyor & HMI terminal
     const matBorder = new THREE.Mesh(new THREE.BoxGeometry(1560, 8, 720), this.mats.yellow);
     matBorder.position.set(160, FLOOR_Y + 4, 1280);
     matBorder.receiveShadow = true;
@@ -183,13 +192,16 @@ export class FactoryEnvironment {
     matCore.receiveShadow = true;
     matCore.userData.info = {
       title: 'Operator Anti-Fatigue Floor Mat',
-      text: 'Ergonomic non-slip industrial rubber mat marking the primary operator workstation in front of the output conveyor and control console.',
+      text: 'Ergonomic non-slip industrial rubber mat marking the primary operator workstation in front of the output conveyor and HMI screen.',
     };
     this.group.add(matBorder, matCore);
   }
 
   _buildHallArchitecture() {
-    const hw = HALL.width / 2, hd = HALL.depth / 2, hh = HALL.height;
+    const hw = HALL.width / 2, hh = HALL.height;
+    const zBack = HALL_BOUNDS.minZ;
+    const zFront = HALL_BOUNDS.maxZ;
+    const zMid = (zBack + zFront) / 2;
     const wainH = 1400;
     const upperH = hh - wainH;
 
@@ -214,21 +226,21 @@ export class FactoryEnvironment {
       this.group.add(wg);
     };
 
-    // Back (-Z), Front (+Z), Left (-X), Right (+X) walls
-    addWall(HALL.width, 0, -hd, 0);
-    addWall(HALL.width, 0,  hd, Math.PI);
-    addWall(HALL.depth, -hw, 0, Math.PI / 2);
-    addWall(HALL.depth,  hw, 0, -Math.PI / 2);
+    // Back (-Z, directly behind the table), Front (+Z), Left (-X), Right (+X) walls
+    addWall(HALL.width, 0, zBack, 0);
+    addWall(HALL.width, 0, zFront, Math.PI);
+    addWall(HALL.depth, -hw, zMid, Math.PI / 2);
+    addWall(HALL.depth,  hw, zMid, -Math.PI / 2);
 
     // Ceiling
     const ceil = new THREE.Mesh(new THREE.PlaneGeometry(HALL.width, HALL.depth), this.mats.ceiling);
     ceil.rotation.x = Math.PI / 2;
-    ceil.position.y = FLOOR_Y + hh;
+    ceil.position.set(0, FLOOR_Y + hh, zMid);
     this.group.add(ceil);
 
-    // Structural steel I-beam columns along back & front walls + roof trusses
-    for (const cx of [-4800, -1600, 1600, 4800]) {
-      for (const cz of [-hd + 110, hd - 110]) {
+    // Structural steel I-beam columns along back & front walls + roof trusses (clear of the 3.6m wall rail)
+    for (const cx of [-4800, -2400, 2900, 5200]) {
+      for (const cz of [zBack + 110, zFront - 110]) {
         const col = new THREE.Mesh(new THREE.BoxGeometry(220, hh, 220), this.mats.steel);
         col.position.set(cx, FLOOR_Y + hh / 2, cz);
         col.castShadow = true;
@@ -237,13 +249,13 @@ export class FactoryEnvironment {
       }
       // Roof truss beam spanning Z
       const truss = new THREE.Mesh(new THREE.BoxGeometry(160, 260, HALL.depth - 200), this.mats.steel);
-      truss.position.set(cx, FLOOR_Y + hh - 160, 0);
+      truss.position.set(cx, FLOOR_Y + hh - 160, zMid);
       this.group.add(truss);
     }
 
     // 6 Overhead LED high-bay fixtures
     for (const lx of [-3200, 0, 3200]) {
-      for (const lz of [-1800, 1800]) {
+      for (const lz of [800, 4200]) {
         const housing = new THREE.Mesh(new THREE.BoxGeometry(1100, 70, 340), this.mats.steel);
         housing.position.set(lx, FLOOR_Y + hh - 320, lz);
         const lens = new THREE.Mesh(new THREE.BoxGeometry(1020, 16, 280), this.mats.lampGlow);
@@ -255,36 +267,36 @@ export class FactoryEnvironment {
     // High clerestory factory window strip on back wall
     for (const wx of [-3200, 0, 3200]) {
       const win = new THREE.Mesh(new THREE.PlaneGeometry(2400, 680), this.mats.windowGlow);
-      win.position.set(wx, FLOOR_Y + 3350, -hd + 12);
+      win.position.set(wx, FLOOR_Y + 3350, zBack + 12);
       this.group.add(win);
     }
 
     // Industrial roll-up bay door on right wall (+X)
     const bay = new THREE.Mesh(new THREE.BoxGeometry(40, 3000, 3200), this.mats.shutter);
-    bay.position.set(hw - 20, FLOOR_Y + 1500, -1200);
+    bay.position.set(hw - 20, FLOOR_Y + 1500, 2200);
     this.group.add(bay);
     for (const sy of [-1650, 1650]) {
       const jamb = new THREE.Mesh(new THREE.BoxGeometry(90, 3100, 110), this.mats.yellow);
-      jamb.position.set(hw - 45, FLOOR_Y + 1550, -1200 + sy);
+      jamb.position.set(hw - 45, FLOOR_Y + 1550, 2200 + sy);
       this.group.add(jamb);
     }
 
-    // Wall-mounted industrial signage on the back wall
+    // Wall-mounted industrial signage on the back wall above the robot cell
     const signs = [
-      { x: 0,     y: 2250, t: 'LINE 02 · CHOCO-SORT CELL', s: '2-ARM BIGLIDE AUTOMATED PACKAGING', acc: '#38bdf8' },
-      { x: -3200, y: 2250, t: 'CAUTION: ROBOTIC CELL',     s: 'KEEP HANDS CLEAR · OBSERVE E-STOP', acc: '#eab308' },
-      { x: 3200,  y: 2250, t: 'FOOD-GRADE CLEAN ZONE',     s: 'HAIRNET & GLOVES REQUIRED',         acc: '#22c55e' },
+      { x: 0,     y: 2250, t: 'LINE 02 · CHOCO-SORT CELL', s: '1-ARM WALL-MOUNTED BIGLIDE CELL', acc: '#38bdf8' },
+      { x: -3500, y: 2250, t: 'CAUTION: ROBOTIC CELL',     s: 'KEEP HANDS CLEAR · OBSERVE E-STOP', acc: '#eab308' },
+      { x: 4000,  y: 2250, t: 'FOOD-GRADE CLEAN ZONE',     s: 'HAIRNET & GLOVES REQUIRED',         acc: '#22c55e' },
     ];
     for (const sg of signs) {
       const tex = makeSignTexture(sg.t, sg.s, sg.acc);
       const board = new THREE.Mesh(new THREE.PlaneGeometry(1650, 550), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 }));
-      board.position.set(sg.x, FLOOR_Y + sg.y, -hd + 16);
+      board.position.set(sg.x, FLOOR_Y + sg.y, zBack + 16);
       this.group.add(board);
     }
 
     // Fire extinguisher mounted on back-right column
     const ext = new THREE.Group();
-    ext.position.set(1600, FLOOR_Y + 1350, -hd + 240);
+    ext.position.set(2900, FLOOR_Y + 1350, zBack + 240);
     const cyl = new THREE.Mesh(new THREE.CylinderGeometry(75, 75, 420, 16), this.mats.redMetal);
     const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(18, 28, 80, 10), this.mats.rubber);
     nozzle.position.y = 240;
@@ -294,10 +306,9 @@ export class FactoryEnvironment {
 
   _buildSafetyPerimeter() {
     // 4 steel safety bollards at outer rail ends + clear polycarbonate side guards
-    // Keeps front operator collection area & rear PLC cabinet fully accessible
     const bollardH = 1180;
-    for (const sx of [-1660, 1660]) {
-      for (const sz of [-580, 580]) {
+    for (const sx of [-2060, 2060]) {
+      for (const sz of [-440, 480]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(42, 42, bollardH, 16), this.mats.yellow);
         post.position.set(sx, FLOOR_Y + bollardH / 2, sz);
         post.castShadow = true;
@@ -307,15 +318,15 @@ export class FactoryEnvironment {
         cap.position.set(sx, FLOOR_Y + bollardH + 12, sz);
         post.userData.info = {
           title: 'Cell Safety Guard Post',
-          text: 'Heavy-duty steel safety bollard protecting the linear rail servo drives and timing belts at the ends of the table.',
+          text: 'Heavy-duty steel safety bollard protecting the wall-mounted linear rail servo drives and compact sorting table perimeter.',
         };
         this.group.add(post, base, cap);
       }
       // Clear polycarbonate side safety panel between the front & rear bollards
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(10, 960, 1100), this.mats.polycarb);
-      panel.position.set(sx, FLOOR_Y + 620, 0);
-      const topBar = new THREE.Mesh(new THREE.BoxGeometry(30, 30, 1160), this.mats.steel);
-      topBar.position.set(sx, FLOOR_Y + 1110, 0);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(10, 960, 880), this.mats.polycarb);
+      panel.position.set(sx, FLOOR_Y + 620, 20);
+      const topBar = new THREE.Mesh(new THREE.BoxGeometry(30, 30, 940), this.mats.steel);
+      topBar.position.set(sx, FLOOR_Y + 1110, 20);
       this.group.add(panel, topBar);
     }
   }
@@ -347,9 +358,9 @@ export class FactoryEnvironment {
     }
     this.group.add(cart);
 
-    // 2. Wooden Euro-pallet with stacked cardboard shipping cartons in rear-left corner
+    // 2. Wooden Euro-pallet with stacked cardboard shipping cartons on left side of hall
     const pal = new THREE.Group();
-    pal.position.set(-3400, FLOOR_Y, -2200);
+    pal.position.set(-3600, FLOOR_Y, 2400);
     const deck = new THREE.Mesh(new THREE.BoxGeometry(1200, 140, 1000), this.mats.wood);
     deck.position.y = 70;
     deck.castShadow = true;

@@ -4,7 +4,7 @@ import { buildCycle, stateAt, fullTrays, countTrayStock, pieceBelongsToRobot, ca
 import { COLORS, ROBOTS, BOX, BOX_ZONE_RADIUS, TOOL, CARRIAGE_LIMIT, TRAY, TRAY_X, TRAY_COUNT } from '../js/config.js';
 import { ik } from '../js/kinematics.js';
 import { pairGap, CLEARANCE } from '../js/collision.js';
-import { PRESETS, randomPattern } from '../js/pattern-store.js';
+import { PRESETS, defaultPatternFor, randomPattern } from '../js/pattern-store.js';
 
 function makeRng(seed) {
   return () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -34,12 +34,19 @@ test('random trays have 30..45 non-overlapping chocolates reachable by their qua
   }
 });
 
+const fillGrid = c => Array.from({ length: BOX.grid }, () => Array(BOX.grid).fill(c));
 const patterns = {
   ...PRESETS,
-  allBlue: [['blue', 'blue', 'blue'], ['blue', 'blue', 'blue'], ['blue', 'blue', 'blue']],
-  allRed: [['red', 'red', 'red'], ['red', 'red', 'red'], ['red', 'red', 'red']],
-  allPurple: [['purple', 'purple', 'purple'], ['purple', 'purple', 'purple'], ['purple', 'purple', 'purple']],
-  holes: [['red', null, 'green'], [null, 'blue', null], ['purple', null, 'red']],
+  allBlue: fillGrid('blue'),
+  allRed: fillGrid('red'),
+  allPurple: fillGrid('purple'),
+  holes: [
+    ['red', null, 'green', null, 'blue'],
+    [null, 'blue', null, 'purple', null],
+    ['purple', null, 'red', null, 'green'],
+    [null, 'green', null, 'blue', null],
+    ['red', null, 'purple', null, 'red'],
+  ],
 };
 const rng = makeRng(7);
 for (let i = 0; i < 20; i++) patterns['random' + i] = randomPattern(rng);
@@ -97,24 +104,41 @@ for (const [name, pattern] of Object.entries(patterns)) {
   });
 }
 
-test('all-blue pattern uses both arms (R1 & R2) in parallel and completes fast', () => {
+test('single wall-mounted arm (R1) completes 5x5 all-blue and four-colour patterns cleanly', () => {
   const trays = fullTrays(makeRng(123));
   const cBlue = buildCycle(patterns.allBlue, trays);
   const cMix = buildCycle(PRESETS['Four colours'], trays);
   const usedArms = new Set(cBlue.pieces.map(p => p.robot));
-  assert.deepEqual([...usedArms].sort(), ['R1', 'R2']);
-  assert.ok(cBlue.duration < 12, `all-blue too slow: ${cBlue.duration.toFixed(2)}s`);
-  assert.ok(cMix.duration < 14, `four-colours too slow: ${cMix.duration.toFixed(2)}s`);
-  assert.equal(canDisableRobot('R1', patterns.allBlue, ['R1', 'R2']), true);
+  assert.deepEqual([...usedArms], ['R1']);
+  assert.equal(cBlue.pieces.length, 25);
+  assert.ok(cBlue.duration < 60, `all-blue too slow: ${cBlue.duration.toFixed(2)}s`);
+  assert.ok(cMix.duration < 65, `four-colours too slow: ${cMix.duration.toFixed(2)}s`);
   assert.equal(canDisableRobot('R1', patterns.allBlue, ['R1']), false);
 });
 
-test('trays deplete across multiple boxes and report missing when empty', () => {
+test('single wall-mounted arm moves directly between tray and box without wait/park detours between pieces', () => {
+  const trays = fullTrays(makeRng(55));
+  for (const grid of [2, 3, 5]) {
+    const pat = defaultPatternFor(grid);
+    const cyc = buildCycle(pat, trays);
+    assert.equal(cyc.grid, grid);
+    assert.equal(cyc.pieces.length, grid * grid);
+    assert.equal(cyc.missing.length, 0);
+    const segs = cyc.segments.R1;
+    const waitSegs = segs.filter(s => s.label === 'Move to box wait point' || s.label === 'Leave box zone');
+    const parkSegs = segs.filter(s => s.label === 'Return to safe park');
+    assert.equal(waitSegs.length, 0, `${grid}x${grid}: should not detour to box wait point`);
+    assert.equal(parkSegs.length, 1, `${grid}x${grid}: should return to park only once at end of box`);
+  }
+});
+
+test('trays deplete across multiple 5x5 boxes and report missing when empty', () => {
   const trays = fullTrays(makeRng(99));
   const startRed = countTrayStock(trays, 'red');
   const allRed = patterns.allRed;
   let cur = trays;
-  const boxesToDrain = Math.floor(startRed / 9);
+  const slots = BOX.grid * BOX.grid;
+  const boxesToDrain = Math.floor(startRed / slots);
   for (let b = 0; b < boxesToDrain; b++) {
     const c = buildCycle(allRed, cur);
     assert.equal(c.missing.length, 0);
@@ -123,6 +147,6 @@ test('trays deplete across multiple boxes and report missing when empty', () => 
   const rem = countTrayStock(cur, 'red');
   const last = buildCycle(allRed, cur);
   assert.equal(last.pieces.length, rem);
-  assert.equal(last.missing.length, 9 - rem);
+  assert.equal(last.missing.length, slots - rem);
   assert.equal(countTrayStock(trays, 'red'), startRed, 'original trays not mutated');
 });

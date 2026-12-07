@@ -1,14 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPattern, savePattern, DEFAULT_PATTERN, isValidPattern, countColors } from '../js/pattern-store.js';
+import { loadPattern, savePattern, DEFAULT_PATTERN, defaultPatternFor, presetsFor, isValidPattern, countColors } from '../js/pattern-store.js';
 
 function mem() { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => m.set(k, String(v)), m }; }
 
-test('save/load roundtrip', () => {
+test('save/load roundtrip across 2x2, 3x3, and 5x5 box formats', () => {
   const s = mem();
-  const p = [['red', null, 'blue'], ['green', 'purple', null], [null, null, 'red']];
-  savePattern(p, s);
-  assert.deepEqual(loadPattern(s), p);
+  for (const g of [2, 3, 5]) {
+    const p = defaultPatternFor(g);
+    assert.equal(p.length, g);
+    assert.equal(isValidPattern(p), true);
+    savePattern(p, s);
+    assert.deepEqual(loadPattern(s), p);
+    const pr = presetsFor(g);
+    assert.equal(pr['Checkerboard'].length, g);
+  }
+  // Unsupported grid size (e.g. 4x4) is rejected
+  const bad4 = Array.from({ length: 4 }, () => Array(4).fill('red'));
+  assert.equal(isValidPattern(bad4), false);
 });
 
 test('invalid data falls back to default', () => {
@@ -22,5 +31,5 @@ test('invalid data falls back to default', () => {
 });
 
 test('countColors', () => {
-  assert.deepEqual(countColors(DEFAULT_PATTERN), { red: 4, blue: 2, green: 2, purple: 1 });
+  assert.deepEqual(countColors(DEFAULT_PATTERN), { red: 8, blue: 6, green: 6, purple: 5 });
 });

@@ -1,15 +1,38 @@
-// Shared by index.html and pattern.html. Pattern = 3x3 grid of colour names or null.
-import { COLORS, STORAGE_KEY } from './config.js';
+// Shared by index.html and pattern.html.
+// Supports selectable 2x2 (11x11 cm), 3x3 (14x14 cm), and 5x5 (20x20 cm) grids.
+import { COLORS, BOX, VALID_BOX_GRIDS, STORAGE_KEY } from './config.js';
 
-export const DEFAULT_PATTERN = [
-  ['red', 'blue', 'red'],
-  ['green', 'purple', 'green'],
-  ['red', 'blue', 'red'],
-];
+const mkGrid = (n, fn) => Array.from({ length: n }, (_, r) => Array.from({ length: n }, (_, c) => fn(r, c)));
+
+export function defaultPatternFor(grid = BOX.grid) {
+  const n = VALID_BOX_GRIDS.includes(grid) ? grid : BOX.grid;
+  if (n === 2) {
+    return [
+      ['red',   'blue'],
+      ['green', 'purple'],
+    ];
+  }
+  if (n === 3) {
+    return [
+      ['red',   'blue',   'red'],
+      ['green', 'purple', 'green'],
+      ['red',   'blue',   'red'],
+    ];
+  }
+  return [
+    ['red',   'blue',   'red',    'blue',   'red'],
+    ['green', 'purple', 'green',  'purple', 'green'],
+    ['red',   'blue',   'purple', 'blue',   'red'],
+    ['green', 'purple', 'green',  'purple', 'green'],
+    ['red',   'blue',   'red',    'blue',   'red'],
+  ];
+}
+
+export const DEFAULT_PATTERN = defaultPatternFor(BOX.grid);
 
 export function isValidPattern(p) {
-  return Array.isArray(p) && p.length === 3 && p.every(row =>
-    Array.isArray(row) && row.length === 3 && row.every(c => c === null || COLORS.includes(c)));
+  return Array.isArray(p) && VALID_BOX_GRIDS.includes(p.length) && p.every(row =>
+    Array.isArray(row) && row.length === p.length && row.every(c => c === null || COLORS.includes(c)));
 }
 
 export function clonePattern(p) { return p.map(r => r.slice()); }
@@ -40,15 +63,21 @@ export function countColors(p) {
   return n;
 }
 
-export const PRESETS = {
-  'Checkerboard': [['red', 'blue', 'red'], ['blue', 'red', 'blue'], ['red', 'blue', 'red']],
-  'Four colours': clonePattern(DEFAULT_PATTERN),
-  'Rows by colour': [['red', 'red', 'red'], ['green', 'green', 'green'], ['purple', 'purple', 'purple']],
-  'Columns': [['blue', 'green', 'purple'], ['blue', 'green', 'purple'], ['blue', 'green', 'purple']],
-  'Diagonal': [['purple', 'red', 'red'], ['blue', 'purple', 'red'], ['blue', 'blue', 'purple']],
-  'All empty': [[null, null, null], [null, null, null], [null, null, null]],
-};
+export function presetsFor(grid = BOX.grid) {
+  const n = VALID_BOX_GRIDS.includes(grid) ? grid : BOX.grid;
+  return {
+    'Checkerboard': mkGrid(n, (r, c) => (r + c) % 2 === 0 ? 'red' : 'blue'),
+    'Four colours': defaultPatternFor(n),
+    'Rows by colour': mkGrid(n, r => COLORS[r % COLORS.length]),
+    'Columns': mkGrid(n, (_, c) => COLORS[c % COLORS.length]),
+    'Diagonal': mkGrid(n, (r, c) => (r === c ? 'purple' : r < c ? 'red' : 'blue')),
+    'All empty': mkGrid(n, () => null),
+  };
+}
 
-export function randomPattern(rng = Math.random) {
-  return [0, 1, 2].map(() => [0, 1, 2].map(() => COLORS[Math.floor(rng() * 4)]));
+export const PRESETS = presetsFor(BOX.grid);
+
+export function randomPattern(rng = Math.random, grid = BOX.grid) {
+  const n = VALID_BOX_GRIDS.includes(grid) ? grid : BOX.grid;
+  return mkGrid(n, () => COLORS[Math.floor(rng() * 4)]);
 }

@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Box Pattern Editor · ChocoSort 4× Biglide</title>
+<title>5×5 Box Pattern Editor · ChocoSort</title>
 <link rel="stylesheet" href="./css/app.css">
 <script>try{if(localStorage.getItem('chocosort-theme')==='light')document.documentElement.dataset.theme='light';}catch{}</script>
 </head>
 <body class="pattern-page">
 <header id="top">
-  <div class="brand"><b>3×3 Box Pattern Editor</b> <span class="dim">define which chocolate goes into each slot</span></div>
+  <div class="brand"><b>Box Pattern Editor</b> <span class="dim">choose 2×2, 3×3, or 5×5 box size and assign chocolates to each slot</span></div>
   <div class="spacer"></div>
   <div class="top-actions">
     <button id="btnTheme" title="Switch to light mode">☀ Light</button>
@@ -19,10 +19,13 @@
 
 <div class="pattern-wrap">
   <section>
-    <h2 style="margin:0 0 6px;font-size:16px">1. Pick a chocolate colour</h2>
+    <h2 style="margin:0 0 6px;font-size:16px">1. Choose box size</h2>
+    <div id="sizeSelector" class="palette" style="margin-bottom:14px"></div>
+
+    <h2 style="margin:0 0 6px;font-size:16px">2. Pick a chocolate colour</h2>
     <div id="palette" class="palette"></div>
 
-    <h2 style="margin:0 0 8px;font-size:16px">2. Click slots in the 3×3 box <span class="dim" style="font-weight:400;font-size:12px">(right-click to clear)</span></h2>
+    <h2 style="margin:0 0 8px;font-size:16px">3. Click slots in the <span id="gridTitle">5×5</span> box <span class="dim" style="font-weight:400;font-size:12px">(right-click to clear)</span></h2>
     <div id="grid" class="box-editor"></div>
   </section>
 

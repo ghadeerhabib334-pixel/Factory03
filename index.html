@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>2-Robot Chocolate Box Sorting Station</title>
+<title>Wall-Mounted Chocolate Box Sorting Station</title>
 <link rel="stylesheet" href="./css/app.css">
 <script>try{if(localStorage.getItem('chocosort-theme')==='light')document.documentElement.dataset.theme='light';}catch{}</script>
 <script type="importmap">
@@ -16,7 +16,7 @@
 <body>
 <div id="banner">
   <span id="bannerPill" class="pill">Idle</span>
-  <span id="bannerText">Press Play to start filling the 3×3 box.</span>
+  <span id="bannerText">Press Play to start filling the 5×5 box.</span>
 </div>
 
 <main>
@@ -27,10 +27,15 @@
       <span class="badge" title="Click rotating coins on the conveyor (+1) and ♻ on empty trays/store (-1)">🪙 <b id="coinsCount" style="color:#fbbf24">0</b></span>
       <span class="badge">Boxes done: <b id="boxesDone">0</b></span>
       <span class="badge" title="Boxes currently on the output conveyor (auto-pauses when > 3)">Conveyor: <b id="conveyorCount">0/3</b></span>
-      <span class="badge" title="Empty 3×3 boxes remaining in the under-table magazine">Store: <b id="boxStoreStock">8/8</b></span>
-      <button id="btnMode" class="on" title="Toggle AUTO / MANUAL box replacement (synced with the 3D console key selector)">Mode: AUTO</button>
-      <button id="btnEstop" class="danger" title="Latch or release Emergency Stop (also clickable on the 3D console)">E-STOP</button>
-      <button id="btnPattern" class="primary" title="Open the 3×3 box pattern editor in a new tab">Box pattern</button>
+      <span class="badge" title="Empty 5×5 boxes remaining in the under-table magazine">Store: <b id="boxStoreStock">8/8</b></span>
+      <button id="btnMode" class="on" title="Toggle AUTO / MANUAL box replacement (synced with the 3D HMI touchscreen)">Mode: AUTO</button>
+      <button id="btnEstop" class="danger" title="Latch or release Emergency Stop (also clickable under the 3D HMI screen)">E-STOP</button>
+      <select id="boxGrid" title="Select box size (2×2 = 11×11 cm, 3×3 = 14×14 cm, 5×5 = 20×20 cm)">
+        <option value="2">Box: 2×2 (11×11 cm)</option>
+        <option value="3">Box: 3×3 (14×14 cm)</option>
+        <option value="5" selected>Box: 5×5 (20×20 cm)</option>
+      </select>
+      <button id="btnPattern" class="primary" title="Open the box pattern editor in a new tab">Box pattern</button>
       <button id="btnSound" class="on" title="Toggle subtle industrial sound effects">🔊 Sound</button>
       <button id="btnTheme" title="Switch to light mode">☀ Light</button>
     </div>

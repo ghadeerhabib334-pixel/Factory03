@@ -1,6 +1,6 @@
-import { COLORS, COLOR_HEX, TRAY_COUNT } from './config.js';
+import { COLORS, COLOR_HEX, TRAY_COUNT, BOX_FORMATS, VALID_BOX_GRIDS, boxSpec } from './config.js';
 import {
-  loadPattern, savePattern, clonePattern, countColors, PRESETS, randomPattern,
+  loadPattern, savePattern, clonePattern, countColors, defaultPatternFor, presetsFor, randomPattern,
 } from './pattern-store.js';
 import { bindThemeToggle } from './theme.js';
 
@@ -10,6 +10,29 @@ const colorCSS = c => '#' + COLOR_HEX[c].toString(16).padStart(6, '0');
 
 let pattern = loadPattern();
 let brush = 'red';
+
+function renderSizeSelector() {
+  const wrap = $('sizeSelector');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const curGrid = pattern.length;
+  for (const g of VALID_BOX_GRIDS) {
+    const spec = BOX_FORMATS[g];
+    const b = document.createElement('button');
+    b.className = 'pal-btn' + (curGrid === g ? ' on' : '');
+    b.textContent = spec.label;
+    b.addEventListener('click', () => {
+      if (pattern.length === g) return;
+      pattern = defaultPatternFor(g);
+      $('saveMsg').textContent = '';
+      renderSizeSelector();
+      renderGrid();
+      renderSummary();
+      renderPresets();
+    });
+    wrap.appendChild(b);
+  }
+}
 
 function renderPalette() {
   const wrap = $('palette');
@@ -30,7 +53,11 @@ function renderPalette() {
 function renderGrid() {
   const wrap = $('grid');
   wrap.innerHTML = '';
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+  const N = pattern.length;
+  const spec = boxSpec(N);
+  wrap.style.gridTemplateColumns = `repeat(${N}, 1fr)`;
+  if ($('gridTitle')) $('gridTitle').textContent = `${N}×${N} (${spec.size / 10}×${spec.size / 10} cm)`;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
     const val = pattern[r][c];
     const cell = document.createElement('div');
     cell.className = 'box-cell';
@@ -55,20 +82,23 @@ function renderGrid() {
 }
 
 function renderSummary() {
+  const N = pattern.length;
   const counts = countColors(pattern);
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const sum = $('summary');
   sum.innerHTML = COLORS.map(c => `
     <span><i class="dot" style="background:${colorCSS(c)};margin-right:6px"></i>${c[0].toUpperCase() + c.slice(1)}</span>
     <span class="mono">${counts[c]} pcs <span class="dim">(tray ${TRAY_COUNT.min}–${TRAY_COUNT.max})</span></span>
-  `).join('') + `<span><b>Total filled</b></span><span class="mono"><b>${total} / 9</b></span>`;
+  `).join('') + `<span><b>Total filled</b></span><span class="mono"><b>${total} / ${N * N}</b></span>`;
 
   $('warn').textContent = '';
 }
 
 function renderPresets() {
   const wrap = $('patternPresets');
-  for (const [name, p] of Object.entries(PRESETS)) {
+  wrap.innerHTML = '';
+  const N = pattern.length;
+  for (const [name, p] of Object.entries(presetsFor(N))) {
     const b = document.createElement('button');
     b.textContent = name;
     b.addEventListener('click', () => {
@@ -82,7 +112,7 @@ function renderPresets() {
   const rnd = document.createElement('button');
   rnd.textContent = 'Random mix';
   rnd.addEventListener('click', () => {
-    pattern = randomPattern();
+    pattern = randomPattern(Math.random, N);
     $('saveMsg').textContent = '';
     renderGrid();
     renderSummary();
@@ -92,9 +122,12 @@ function renderPresets() {
 
 $('btnSave').addEventListener('click', () => {
   savePattern(pattern);
-  $('saveMsg').textContent = 'Saved! Applied to the station (starts on the next box if a run is in progress).';
+  const N = pattern.length;
+  const spec = boxSpec(N);
+  $('saveMsg').textContent = `Saved ${N}×${N} (${spec.size / 10}×${spec.size / 10} cm) pattern! Applied to the station.`;
 });
 
+renderSizeSelector();
 renderPalette();
 renderGrid();
 renderSummary();

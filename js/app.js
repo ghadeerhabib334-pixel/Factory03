@@ -1,5 +1,5 @@
-import { COLORS, COLOR_HEX, ROBOTS, CONVEYOR, BOX_STORE, BOX_CLAMP } from './config.js';
-import { loadPattern, onPatternChange, clonePattern, PRESETS } from './pattern-store.js';
+import { COLORS, COLOR_HEX, ROBOTS, CONVEYOR, BOX, boxSpec, BOX_STORE, BOX_CLAMP } from './config.js';
+import { loadPattern, savePattern, onPatternChange, clonePattern, defaultPatternFor, presetsFor } from './pattern-store.js';
 import { buildCycle, stateAt, fullTrays, fullSingleTray, cloneTrays, countTrayStock, canDisableRobot } from './sequencer.js';
 import { conveyorSlotX, isConveyorFull, stepConveyorBoxes } from './box-handling-logic.js';
 import { StationScene, CAMERA_PRESETS } from './scene.js';
@@ -90,7 +90,8 @@ function ensureRobotsForPattern(pattern) {
 }
 
 function filledGridFromCycle(cyc) {
-  const grid = [[null, null, null], [null, null, null], [null, null, null]];
+  const N = cyc.grid || cyc.pattern.length;
+  const grid = Array.from({ length: N }, () => Array(N).fill(null));
   for (const p of (cyc.preFilled || [])) grid[p.slot.r][p.slot.c] = p.color;
   for (const p of cyc.pieces) grid[p.slot.r][p.slot.c] = p.color;
   return grid;
@@ -113,12 +114,16 @@ function recordCompletedBox(grid, cycleDuration, instantSlot = false) {
 function renderMiniPattern() {
   const el = $('miniPattern');
   el.innerHTML = '';
-  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+  const N = activePattern.length;
+  const px = N === 5 ? 11 : N === 3 ? 16 : 22;
+  el.style.gridTemplateColumns = `repeat(${N}, ${px}px)`;
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
     const d = document.createElement('div');
     d.className = 'mini-cell';
     d.style.background = colorCSS(activePattern[r][c]);
     el.appendChild(d);
   }
+  if ($('boxGrid')) $('boxGrid').value = String((pendingPattern || activePattern).length);
 }
 
 function renderBoxesTab() {
@@ -128,15 +133,18 @@ function renderBoxesTab() {
     return;
   }
   el.innerHTML = completedHistory.slice().reverse().map(b => {
+    const N = b.grid.length;
+    const spec = boxSpec(N);
+    const px = N === 5 ? 11 : N === 3 ? 15 : 20;
     const cells = b.grid.flat().map(c => `<div class="mini-cell" style="background:${colorCSS(c)}"></div>`).join('');
     const counts = { red: 0, blue: 0, green: 0, purple: 0 };
     for (const c of b.grid.flat()) if (c) counts[c]++;
     const summary = COLORS.filter(c => counts[c]).map(c => `${counts[c]} ${c}`).join(' · ') || 'empty';
     return `
       <div class="box-hist-card">
-        <div class="mini-grid">${cells}</div>
+        <div class="mini-grid" style="grid-template-columns:repeat(${N},${px}px)">${cells}</div>
         <div class="box-hist-meta">
-          <b>Box #${b.num} <span class="dim" style="font-weight:400">(${b.count}/9 pcs)</span></b>
+          <b>Box #${b.num} <span class="dim" style="font-weight:400">${N}×${N} (${b.count}/${N * N} pcs · ${spec.size / 10}×${spec.size / 10} cm)</span></b>
           <div class="dim" style="font-size:11px">${summary}</div>
           <div class="dim mono" style="font-size:11px">${b.timeStr} · ${b.cycleDuration.toFixed(1)}s cycle</div>
         </div>
@@ -205,18 +213,21 @@ function updateBanner() {
   btnEst.classList.toggle('latched', eStop);
   btnEst.textContent = eStop ? 'RELEASE E-STOP' : 'E-STOP';
 
-  const pendingNote = pendingPattern ? ' (New pattern queued for next box.)' : '';
+  const N = activePattern.length;
+  const spec = boxSpec(N);
+  const boxLabel = `${N}×${N} (${spec.size / 10}×${spec.size / 10} cm)`;
+  const pendingNote = pendingPattern ? ` (New ${pendingPattern.length}×${pendingPattern.length} pattern queued for next box.)` : '';
   if (eStop) {
     pill.className = 'pill err'; pill.textContent = 'E-STOP';
-    txt.textContent = 'EMERGENCY STOP ACTIVE — All 4 servo drives (STO) and 2 vacuum pumps cut. Click E-STOP (3D mushroom or top-right) to release.';
+    txt.textContent = 'EMERGENCY STOP ACTIVE — Both servo drives (M1A, M1B) and vacuum pump VP1 cut. Click E-STOP (under 3D HMI or top-right) to release.';
   } else if (conveyorPaused) {
     pill.className = 'pill warn'; pill.textContent = 'Conveyor full';
     txt.textContent = `Auto-paused: ${conveyorBoxes.length} boxes on conveyor (> ${CONVEYOR.maxBeforePause}). Click rotating coins on the belt until ≤ ${CONVEYOR.maxBeforePause} to resume automatically.`;
   } else if (mode === 'swapping') {
     pill.className = 'pill run'; pill.textContent = 'Swapping';
     txt.textContent = swapRefillLift
-      ? 'Pushing up next empty 3×3 box from the under-table store and closing straight barrier...'
-      : 'Retracting straight barrier, pushing filled box onto conveyor belt, and lifting next empty box...';
+      ? `Pushing up next empty ${boxLabel} box from the under-table store and raising under-table Z barrier...`
+      : `Lowering under-table Z barrier, pushing filled ${boxLabel} box onto conveyor belt, and lifting next empty box...`;
   } else if (mode === 'storeEmpty') {
     pill.className = 'pill warn'; pill.textContent = 'Store empty';
     txt.textContent = 'Under-table box store is empty (0/8). Click the ♻ symbol on the empty box opening to reload 8 boxes (-1 🪙).';
@@ -224,16 +235,16 @@ function updateBanner() {
     pill.className = cycle.missing.length ? 'pill warn' : 'pill ok';
     pill.textContent = cycle.missing.length ? 'Tray low' : 'Box full';
     txt.textContent = (cycle.missing.length
-      ? 'Box cycle finished with empty slots (a tray ran out). Click ♻ on empty trays (-1 🪙) and press the amber RESET button on the 3D console.'
+      ? 'Box cycle finished with empty slots (a tray ran out). Click ♻ on empty trays (-1 🪙) and tap REPLACE on the 3D HMI screen.'
       : autoSwap
-        ? '3×3 box is complete! AUTO mode will push it onto the conveyor and lift the next box...'
-        : '3×3 box is complete! Click the amber RESET button on the 3D console (or switch selector to AUTO) to push it onto the conveyor.') + pendingNote;
+        ? `${boxLabel} box is complete! AUTO mode will push it onto the conveyor and lift the next box...`
+        : `${boxLabel} box is complete! Tap REPLACE on the 3D HMI screen (or switch mode to AUTO) to push it onto the conveyor.`) + pendingNote;
   } else if (playing) {
     pill.className = 'pill run'; pill.textContent = 'Running';
-    txt.textContent = `2 arms sorting chocolates into the box held by the straight barrier (${autoSwap ? 'AUTO' : 'MANUAL'} mode).` + pendingNote;
+    txt.textContent = `Wall-mounted arm R1 sorting chocolates directly into the ${boxLabel} box (${autoSwap ? 'AUTO' : 'MANUAL'} mode).` + pendingNote;
   } else {
     pill.className = 'pill'; pill.textContent = 'Idle';
-    txt.textContent = (t > 0 ? 'Paused. Press Play or scrub the timeline.' : 'Press Play to start filling the 3×3 box.') + pendingNote;
+    txt.textContent = (t > 0 ? 'Paused. Press Play or scrub the timeline.' : `Press Play to start filling the ${boxLabel} box.`) + pendingNote;
   }
 }
 
@@ -259,7 +270,7 @@ function initRobotsTabControls() {
           <div style="display:flex;align-items:center;gap:6px;font-size:12px">
             <i class="dot" style="background:${hexCSS(def.accent)}"></i>
             <b style="min-width:24px">${def.id}</b>
-            <span class="dim" style="font-size:11px;flex:1">${def.ySign > 0 ? 'top half (all 4 trays)' : 'bottom half (all 4 trays)'}</span>
+            <span class="dim" style="font-size:11px;flex:1">${def.ySign === 0 ? 'wall-mounted (all 4 trays)' : (def.ySign > 0 ? 'top half (all 4 trays)' : 'bottom half (all 4 trays)')}</span>
             <button id="btnRobOn-${def.id}" style="padding:2px 8px;font-size:11px">ON</button>
             <button id="btnRobVis-${def.id}" style="padding:2px 8px;font-size:11px">Hide</button>
           </div>
@@ -354,7 +365,7 @@ function updateRobotsPanel(st) {
   }
   const trayStrip = `
     <div class="card" style="padding:7px 10px">
-      <div class="dim" style="font-size:11px;margin-bottom:4px">Tray stock (2 full-width arm workspaces)</div>
+      <div class="dim" style="font-size:11px;margin-bottom:4px">Tray stock (wall-mounted arm workspace)</div>
       <div style="display:flex;justify-content:space-between;gap:6px;font-size:12px" class="mono">
         ${COLORS.map(c => `<span><i class="dot" style="background:${colorCSS(c)};margin-right:4px"></i>${stockNow[c]}/${trayCap[c]}</span>`).join('')}
       </div>
@@ -422,6 +433,7 @@ function updateTimelineUI() {
 
 function rebuildCycle(resetLog = false, preFilled = activeBoxPreFilled) {
   ensureRobotsForPattern(activePattern);
+  scene.setBoxGrid(activePattern.length);
   cycle = buildCycle(activePattern, trays, { enabledRobots: enabledRobotIds(), preFilled });
   t = 0;
   lastLoggedEventIdx = -1;
@@ -546,7 +558,7 @@ function toggleEstop(source = 'Header') {
   if (eStop) {
     playing = false;
     $('play').textContent = 'Play';
-    addLog('-', `${source}: E-STOP LATCHED! Safe Torque Off (STO) on 4 servo drives & 2 vacuum pumps cut.`, true);
+    addLog('-', `${source}: E-STOP LATCHED! Safe Torque Off (STO) on servo drives M1A/M1B & vacuum pump VP1 cut.`, true);
   } else {
     addLog('-', `${source}: E-STOP released. Drives & pumps ready.`);
   }
@@ -557,6 +569,25 @@ $('btnEstop').addEventListener('click', () => toggleEstop('Header'));
 $('btnPattern').addEventListener('click', () => {
   window.open('./pattern.html', '_blank', 'noopener');
 });
+
+if ($('boxGrid')) {
+  $('boxGrid').addEventListener('change', e => {
+    const grid = parseInt(e.target.value, 10);
+    const spec = boxSpec(grid);
+    const nextPat = defaultPatternFor(spec.grid);
+    try { savePattern(nextPat); } catch { /* ignore storage errors */ }
+    if (mode === 'idle' && t === 0) {
+      activePattern = nextPat;
+      pendingPattern = null;
+      rebuildCycle();
+      addLog('-', `Switched box format to ${spec.label} (applied now).`);
+    } else {
+      pendingPattern = nextPat;
+      addLog('-', `Box format ${spec.label} queued (will apply on the next box).`);
+      updateBanner();
+    }
+  });
+}
 
 function currentTrayRemaining(color) {
   const st = stateAt(cycle, t);
@@ -692,7 +723,7 @@ function collectConveyorBox(boxNum = null, source = 'Operator') {
   updateBanner();
 }
 
-function triggerReplaceBox(source = '3D Console', autoResume = false) {
+function triggerReplaceBox(source = '3D HMI', autoResume = false) {
   if (mode !== 'boxFull' || eStop || conveyorPaused) return;
   mode = 'swapping';
   swapRefillLift = false;
@@ -759,11 +790,11 @@ window.addEventListener('keydown', e => {
 function promptLabelForHit(hit) {
   if (!hit || !hit.action) return '';
   switch (hit.action) {
-    case 'start': return '[Click / E] Press START';
-    case 'stop': return '[Click / E] Press STOP';
-    case 'reset': return eStop ? '[Click / E] Reset E-STOP' : '[Click / E] Replace Completed Box';
-    case 'estop': return eStop ? '[Click / E] Release E-STOP' : '[Click / E] Latch E-STOP';
-    case 'mode': return `[Click / E] Switch to ${autoSwap ? 'MANUAL' : 'AUTO'} Mode`;
+    case 'start': return '[Click / E] HMI: Tap START';
+    case 'stop': return '[Click / E] HMI: Tap STOP';
+    case 'reset': return eStop ? '[Click / E] HMI: Tap RESET E-STOP' : '[Click / E] HMI: Tap REPLACE Box';
+    case 'estop': return eStop ? '[Click / E] Release Hardwired E-STOP' : '[Click / E] Latch Hardwired E-STOP';
+    case 'mode': return `[Click / E] HMI: Switch to ${autoSwap ? 'MANUAL' : 'AUTO'} Mode`;
     case 'collectBox': return `[Click / E] Collect Box #${hit.boxNumber} (+1 🪙)`;
     case 'refillTray': return `[Click / E] Refill ${hit.trayColor.toUpperCase()} Tray (-1 🪙)`;
     case 'refillStore': return '[Click / E] Refill Box Store (-1 🪙)';
@@ -776,23 +807,24 @@ function handleSceneHit(hit) {
   if (!hit) return;
   selectedPart = hit;
   if (hit.action === 'estop') {
-    toggleEstop('3D Console');
+    toggleEstop('3D HMI E-STOP');
   } else if (hit.action === 'start') {
     scene.triggerConsoleButton('start');
     audio.playButtonClick();
-    if (!eStop && !playing && mode !== 'swapping') { togglePlay(); addLog('-', '3D Console: START pressed'); }
+    if (!eStop && !playing && mode !== 'swapping') { togglePlay(); addLog('-', '3D HMI: START tapped'); }
   } else if (hit.action === 'stop') {
     scene.triggerConsoleButton('stop');
     audio.playButtonClick();
-    if (playing) { togglePlay(); addLog('-', '3D Console: STOP pressed'); }
+    if (playing) { togglePlay(); addLog('-', '3D HMI: STOP tapped'); }
   } else if (hit.action === 'reset') {
     scene.triggerConsoleButton('reset');
     audio.playButtonClick();
-    if (eStop) toggleEstop('3D Console RESET');
-    else if (mode === 'boxFull') triggerReplaceBox('3D Console');
+    if (eStop) toggleEstop('3D HMI RESET');
+    else if (mode === 'boxFull') triggerReplaceBox('3D HMI');
   } else if (hit.action === 'mode') {
+    scene.triggerConsoleButton('mode');
     audio.playButtonClick();
-    toggleAutoSwap('3D Console');
+    toggleAutoSwap('3D HMI');
   } else if (hit.action === 'collectBox') {
     collectConveyorBox(hit.boxNumber, '3D Coin');
   } else if (hit.action === 'refillTray' && hit.trayColor) {
@@ -856,16 +888,17 @@ window.addEventListener('resize', () => scene.resize());
 // Initial setup + optional URL params (?t=2.5&cam=Top&work=1&tab=boxes&demoBoxes=3&allBlue=1)
 const qp = new URLSearchParams(location.search);
 if (qp.get('allBlue') === '1') {
-  activePattern = [['blue', 'blue', 'blue'], ['blue', 'blue', 'blue'], ['blue', 'blue', 'blue']];
+  activePattern = Array.from({ length: BOX.grid }, () => Array(BOX.grid).fill('blue'));
 }
 rebuildCycle(true);
 renderBoxesTab();
 const initCounts = COLORS.map(c => `${c}:${countTrayStock(trays, c)}`).join(', ');
-addLog('-', `2-Arm station ready. Trays loaded (${initCounts}).`);
+addLog('-', `Wall-mounted 1-arm station ready. Trays loaded (${initCounts}).`);
 
 if (qp.has('demoBoxes')) {
   const n = Math.min(5, Math.max(0, parseInt(qp.get('demoBoxes'), 10) || 0));
-  const samples = [PRESETS['Four colours'], PRESETS['Checkerboard'], PRESETS['Diagonal'], PRESETS['Rows by colour'], PRESETS['Columns']];
+  const pSet = presetsFor(activePattern.length);
+  const samples = [pSet['Four colours'], pSet['Checkerboard'], pSet['Diagonal'], pSet['Rows by colour'], pSet['Columns']];
   for (let i = 0; i < n; i++) recordCompletedBox(samples[i % samples.length], 17.5 + i * 1.1, true);
   checkConveyorPause(false);
 }
@@ -995,10 +1028,14 @@ function tick(now) {
 
   const st = stateAt(cycle, t);
   const emptyTrays = {};
+  const trayStock = {};
+  const trayCap = {};
   for (const c of COLORS) {
     const list = cycle.traysBefore[c] || [];
+    trayCap[c] = list.length;
     let rem = list.filter(p => p.present).length;
     for (const p of st.pieces) if (p.color === c && p.where !== 'tray') rem--;
+    trayStock[c] = rem;
     emptyTrays[c] = rem === 0;
   }
   scene.applyState(cycle, st, {
@@ -1011,7 +1048,12 @@ function tick(now) {
     dt,
     autoSwap,
     conveyorPaused,
+    boxesDone,
+    coins,
+    conveyorCount: conveyorBoxes.length,
     boxStock,
+    trayStock,
+    trayCap,
     emptyTrays,
     hasActiveBox: activeBoxPresent,
     hasNextBox: swapHasNextBox,

@@ -198,7 +198,7 @@ main { flex: 1; display: flex; min-height: 0; }
   background: var(--overlay-bg); border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 8px; text-align: center; font-size: 11px; color: var(--dim);
 }
-.mini-grid { display: grid; grid-template-columns: repeat(3, 14px); gap: 3px; margin-top: 4px; }
+.mini-grid { display: grid; grid-template-columns: repeat(5, 11px); gap: 2px; margin-top: 4px; }
 .mini-cell { width: 14px; height: 14px; border-radius: 3px; background: var(--empty-cell); border: 1px solid var(--empty-cell-border); }
 
 #hint {
@@ -274,7 +274,7 @@ aside#side.collapsed { display: none; }
   background: var(--panel2); border: 1px solid var(--border); border-radius: 7px;
   padding: 8px 10px; margin-bottom: 8px;
 }
-.box-hist-card .mini-grid { margin-top: 0; grid-template-columns: repeat(3, 16px); gap: 3px; }
+.box-hist-card .mini-grid { margin-top: 0; grid-template-columns: repeat(5, 11px); gap: 2px; }
 .box-hist-card .mini-cell { width: 16px; height: 16px; border-radius: 50%; }
 .box-hist-meta { flex: 1; min-width: 0; }
 .box-hist-meta b { display: block; font-size: 13px; }
@@ -295,7 +295,7 @@ body.pattern-page { overflow: auto; }
 }
 @media (max-width: 720px) { .pattern-wrap { grid-template-columns: 1fr; } }
 .box-editor {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;
   background: #2b211a; border: 4px solid #5c4635; border-radius: 12px;
   padding: 14px; max-width: 380px; aspect-ratio: 1;
 }

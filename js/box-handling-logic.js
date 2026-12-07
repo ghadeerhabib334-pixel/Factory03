@@ -1,9 +1,9 @@
 // Pure kinematic state calculation for:
 // - Under-table box store & vertical push-up cylinder (CYL-3)
-// - Tabletop back pusher cylinder (CYL-1) & 90°-rotated straight barrier cylinder (CYL-2)
+// - Tabletop back pusher cylinder (CYL-1) & under-table vertical Z-stroke barrier cylinder (CYL-2)
 // - Output conveyor belt queuing & >3-box auto-pause interlock
 // Kept free of Three.js imports so it can be unit-tested directly in Node.
-import { BOX, CONVEYOR, BOX_STORE, BOX_CLAMP } from './config.js';
+import { BOX, boxSpec, CONVEYOR, BOX_STORE, BOX_CLAMP } from './config.js';
 
 const clamp01 = u => (u < 0 ? 0 : u > 1 ? 1 : u);
 const smooth = u => {
@@ -68,12 +68,13 @@ export function computeBoxSwapState(progress, opts = {}) {
   const hasNextBox = opts.hasNextBox ?? (stock > 0);
   const refillLift = !!opts.refillLift;
 
-  const halfBox = BOX.size / 2;
-  const backClampY = BOX.center.y + halfBox;   // +66
-  const pushEndBoxY = CONVEYOR.y;              // -620
-  const backPushEndY = pushEndBoxY + halfBox;  // -554
+  const spec = boxSpec(opts.boxGrid);
+  const halfBox = spec.size / 2;
+  const backClampY = BOX.center.y + halfBox;
+  const pushEndBoxY = CONVEYOR.y;
+  const backPushEndY = pushEndBoxY + halfBox;
 
-  const { backHomeY, barrierClosedTipX, barrierOpenTipX } = BOX_CLAMP;
+  const { backHomeY, barrierClosedH, barrierOpenH } = BOX_CLAMP;
 
   // Idle / filling state (not swapping)
   if (progress < 0) {
@@ -85,7 +86,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: 0,
       hideBoxPieces: !hasActiveBox,
       backJawY: hasActiveBox ? backClampY : backHomeY,
-      barrierTipX: hasActiveBox ? barrierClosedTipX : barrierOpenTipX,
+      barrierH: hasActiveBox ? barrierClosedH : barrierOpenH,
       clamped: hasActiveBox,
       pusherActive: false,
       barrierActive: hasActiveBox,
@@ -97,7 +98,7 @@ export function computeBoxSwapState(progress, opts = {}) {
 
   const p = clamp01(progress);
 
-  // Refill-lift sub-sequence: push up top box from freshly refilled store, then close barrier & clamp
+  // Refill-lift sub-sequence: push up top box from freshly refilled store, then raise Z barrier & clamp
   if (refillLift) {
     const rem = Math.max(0, stock - 1);
     const plateUp = restPlateH(stock) + LIFT_TRAVEL;
@@ -114,7 +115,7 @@ export function computeBoxSwapState(progress, opts = {}) {
         boxH: TOP_BOX_REST_H + lift,
         hideBoxPieces: true,
         backJawY: backHomeY,
-        barrierTipX: barrierOpenTipX,
+        barrierH: barrierOpenH,
         clamped: false,
         pusherActive: false,
         barrierActive: false,
@@ -133,7 +134,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: 0,
       hideBoxPieces: true,
       backJawY: lerp(backHomeY, backClampY, u),
-      barrierTipX: lerp(barrierOpenTipX, barrierClosedTipX, u),
+      barrierH: lerp(barrierOpenH, barrierClosedH, u),
       clamped: u > 0.92,
       pusherActive: u < 0.95,
       barrierActive: true,
@@ -144,7 +145,7 @@ export function computeBoxSwapState(progress, opts = {}) {
   }
 
   // Full 5-phase pneumatic swap sequence
-  // Phase 1 (0.00..0.12): Straight barrier cylinder (CYL-2) retracts horizontally along +X
+  // Phase 1 (0.00..0.12): Under-table barrier cylinder (CYL-2) retracts downward along Z below tabletop
   if (p < 0.12) {
     const u = smooth(p / 0.12);
     return {
@@ -155,7 +156,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: 0,
       hideBoxPieces: false,
       backJawY: backClampY,
-      barrierTipX: lerp(barrierClosedTipX, barrierOpenTipX, u),
+      barrierH: lerp(barrierClosedH, barrierOpenH, u),
       clamped: false,
       pusherActive: false,
       barrierActive: true,
@@ -165,7 +166,7 @@ export function computeBoxSwapState(progress, opts = {}) {
     };
   }
 
-  // Phase 2 (0.12..0.50): Back cylinder extends forward, pushing filled box onto output conveyor
+  // Phase 2 (0.12..0.50): Back cylinder extends forward, pushing filled box over lowered barrier onto conveyor
   if (p < 0.50) {
     const u = smooth((p - 0.12) / 0.38);
     const boxY = lerp(BOX.center.y, pushEndBoxY, u);
@@ -177,7 +178,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: 0,
       hideBoxPieces: false,
       backJawY: boxY + halfBox,
-      barrierTipX: barrierOpenTipX,
+      barrierH: barrierOpenH,
       clamped: false,
       pusherActive: true,
       barrierActive: false,
@@ -198,7 +199,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: 0,
       hideBoxPieces: true,
       backJawY: lerp(backPushEndY, backHomeY, u),
-      barrierTipX: barrierOpenTipX,
+      barrierH: barrierOpenH,
       clamped: false,
       pusherActive: true,
       barrierActive: false,
@@ -208,7 +209,7 @@ export function computeBoxSwapState(progress, opts = {}) {
     };
   }
 
-  // If magazine is empty, leave barrier open and table empty
+  // If magazine is empty, leave Z barrier lowered and table empty
   if (!hasNextBox) {
     return {
       phase: 'empty',
@@ -218,7 +219,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: 0,
       hideBoxPieces: true,
       backJawY: backHomeY,
-      barrierTipX: barrierOpenTipX,
+      barrierH: barrierOpenH,
       clamped: false,
       pusherActive: false,
       barrierActive: false,
@@ -244,7 +245,7 @@ export function computeBoxSwapState(progress, opts = {}) {
       boxH: TOP_BOX_REST_H + lift,
       hideBoxPieces: true,
       backJawY: backHomeY,
-      barrierTipX: barrierOpenTipX,
+      barrierH: barrierOpenH,
       clamped: false,
       pusherActive: false,
       barrierActive: false,
@@ -254,7 +255,7 @@ export function computeBoxSwapState(progress, opts = {}) {
     };
   }
 
-  // Phase 5 (0.86..1.00): Straight barrier closes across box front, back pusher clamps, lifter lowers
+  // Phase 5 (0.86..1.00): Under-table barrier rises along Z, back pusher clamps, lifter lowers
   const uClamp = smooth((p - 0.86) / 0.14);
   const uLower = smooth((p - 0.90) / 0.10);
   return {
@@ -265,7 +266,7 @@ export function computeBoxSwapState(progress, opts = {}) {
     boxH: 0,
     hideBoxPieces: true,
     backJawY: lerp(backHomeY, backClampY, uClamp),
-    barrierTipX: lerp(barrierOpenTipX, barrierClosedTipX, uClamp),
+    barrierH: lerp(barrierOpenH, barrierClosedH, uClamp),
     clamped: uClamp > 0.92,
     pusherActive: uClamp > 0.01 && uClamp < 0.95,
     barrierActive: true,
