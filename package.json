@@ -1,1 +1,1 @@
-{ "name": "choco-sort-sim", "private": true, "type": "module", "scripts": { "start": "node server.mjs", "test": "node --test tests/" } }
+{ "name": "choco-sort-sim", "private": true, "type": "module", "scripts": { "start": "node server.mjs", "test": "node --test" } }
